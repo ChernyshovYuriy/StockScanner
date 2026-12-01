@@ -17,7 +17,7 @@ import pandas as pd
 from research.quant.src import config
 from research.quant.src.backtest.deciles import daily_ic, holding_portfolio, intraday_portfolio
 from research.quant.src.data.panel import load_grid
-from research.quant.src.eval import registry
+from research.quant.src.eval import registry, series
 from research.quant.src.eval.stats import bh_fdr, nw_mean
 from research.quant.src.signals.pairs import form_pairs, trade_month
 from research.quant.src.signals.residuals import (market_residual, nearest_etf, pca_residual, reversal_signal,
@@ -132,6 +132,7 @@ def main() -> None:
         ic_liq = daily_ic(d[d.dollar_vol_60 >= LIQUID_DV], col, y)
         port = intraday_portfolio(d, col, y) if y == "fwd_oc_1" else holding_portfolio(d, col, y, cd["h"])
         r_ic = nw_mean(ic, cd["lags"])
+        series.save(cd["id"], ic, ic_liq, net=port.groupby(level=0).net_ls.mean(), lags=cd["lags"])
         yearly, h1, h2 = yearly_halves(ic)
         results[cd["id"]] = dict(r=r_ic, liq=nw_mean(ic_liq, cd["lags"]), yearly=yearly, h1=h1, h2=h2,
                                  gross_ls=port.gross_ls.mean(), net_ls=port.net_ls.mean(),
@@ -158,6 +159,7 @@ def main() -> None:
             parts.append(trade_month(r, pairs, days, last_px, costw))
         ser = pd.concat(parts)
         pair_series[cd["id"]] = ser
+        series.save(cd["id"], ser.net, ser.net, net=ser.net, lags=5)
         rn = nw_mean(ser.net, 5)
         yearly, h1, h2 = yearly_halves(ser.net)
         results[cd["id"]] = dict(r=rn, liq=rn, yearly=yearly, h1=h1, h2=h2, gross_ls=ser.gross.mean(),

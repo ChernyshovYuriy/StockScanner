@@ -186,3 +186,54 @@ gross 1-7 bps/day vs -13..-87 bps/day net. Pairs: distance and cointegrated both
 signals vs the close T -> close T+1 return show IC +0.012/+0.013 (t 5.6/6.7, M2/M3), so the
 signals are right and the reversal is real but spent before the first tradable moment.
 Registry cumulative 70. Next: Phase 5 (HMM regimes). Stop for review.
+
+## Phase 5: regime detection with a hidden Markov model (2026-12-01)
+
+**Question.** Does a causally filtered market regime (a) predict the market itself, or (b)
+change how well the Phase 3-4 signals work, enough to add value out of sample after costs?
+
+**Regime model (all causal).**
+- Daily market features known at the close of T: XIU return; log 20-session realized vol of
+  XIU; 20-session mean breadth (share of universe stocks up); log 20-session mean
+  cross-sectional dispersion (std of universe returns). Standardized with expanding mean/std.
+- Gaussian HMM (hmmlearn, full covariance), refitted at every month-end on the expanding window
+  of features up to that month-end (first fit 2016-12, features from 2015-07); K in {2, 3, 4}
+  chosen at each refit by BIC; 3 random restarts, best likelihood kept; seeds fixed.
+- Regime of day T = forward-filtered state probabilities (forward algorithm only, using the
+  latest month-end parameters and features up to T; never smoothed, never Viterbi). States
+  are ordered by their mean volatility feature; "stressed" = probability of the highest-vol
+  state > 0.5. This binary label is comparable across refits with different K.
+
+**Candidates (registered before computing): 49 -> cumulative 119.**
+- C5-01 regime as market timing: market (EW universe) return from close T+1 to close T+2,
+  stressed vs calm days (T's regime). C5-02: same over 5 sessions (close T+1 -> T+6).
+- C5-03..49 regime x earlier signal, one each for: C3-21 (overnight minus intraday), C3-24..43
+  (20 stock patterns), C4-01..24 (24 reversal ICs), C4-25..26 (pairs). Statistic: that
+  candidate's own daily series (daily excess, daily IC or daily net pair return), stressed
+  minus calm, Newey-West t (the candidate's own lags).
+- Not tested (decided now): the 22 market-calendar dummies (C3-01..20, 22, 23): splitting rare
+  effect days again by regime over 9 years has no power.
+
+**Value out of sample.** For each candidate, a causal rule: on day T, act only if the
+signal's expanding past mean in T's regime (using data that had fully resolved by T) is
+positive (for C5-01/02: be long the market only in the regime whose past mean return beats
+the other's); compare its mean net daily result with the unconditional signal's.
+
+**Promotion (all required).** BH q = 0.10 over the whole registry (119); |t| >= 3 for the
+regime difference; same sign in >= 2/3 of the years that contain both regimes and in both
+halves; liquid version (where it exists) same sign with |t| >= 2; and the out-of-sample
+conditional rule net positive after costs AND better than the unconditional signal.
+
+**Kill.** Failing any criterion rejects; no change of features, K range, threshold 0.5 or
+windows after results. Note: daily series of Phases 3-4 are persisted by rerunning those
+phases unchanged (results must be identical; checked).
+
+**Output.** `reports/05_regimes.md`, figures, registry rows C5-01..49.
+
+**Outcome (2026-12-01): 0 of 49 promoted** -> `reports/05_regimes.md`. The HMM (K=4 chosen at
+every refit) marks 7% of sessions stressed (XIU vol 36% vs 12.6%, mean -7.6 vs +5.8 bps/day).
+The regime does not time the market (C5-01/02 t -0.5/-0.3). One interaction passes the
+statistics: C5-41, the 5-day market+sector reversal (C4-18) has IC +0.049 in stress vs ~0 calm
+(t=3.7, BH p=0.023, 4/4 years, liquid t=3.45), but its net result in stress is still -0.1
+bps/day (calm -14.1), so trading it only in stress is break-even at best: rejected on the
+pre-registered OOS economics. Registry cumulative 119. Next: Phase 6 (ML). Stop for review.

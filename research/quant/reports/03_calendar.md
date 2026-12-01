@@ -10,7 +10,7 @@ Do calendar dates or short return sequences predict returns in the in-sample uni
 
 - Market-level (C3-01..23): equal-weighted universe return of day D (bought at the close of D-1; the calendar is known in advance). Effect = mean on effect days minus mean on other days, OLS on a dummy with Newey-West SE (5 lags). XIU's effect shown alongside (not a separate test). Market streaks use the return from close T+1 to T+2. C3-21 tests overnight minus intraday.
 - Stock-level (C3-24..43): for each session, mean outcome of stocks showing the pattern at the close of T minus the universe mean (days with >= 5 pattern stocks); Newey-West t on that daily series. Outcomes: close T+1 -> T+2 and open T+1 -> close T+1 (rows whose T+1 open equals the prior close dropped).
-- Promotion needs all of: Benjamini-Hochberg q=0.1 over the whole registry (44 tested so far), |t| >= 3.0, same sign in >= 6 of 9 years and in both halves (split 2021-06-01), liquid sub-universe (>= $5M/day) same sign with |t| >= 2.0, and |effect| above costs (market: 15 bps per XIU round trip spread over consecutive effect days; stocks: each row's round-trip cost for a one-day hold).
+- Promotion needs all of: Benjamini-Hochberg q=0.1 over the whole registry (70 tested so far), |t| >= 3.0, same sign in >= 6 of 9 years and in both halves (split 2021-06-01), liquid sub-universe (>= $5M/day) same sign with |t| >= 2.0, and |effect| above costs (market: 15 bps per XIU round trip spread over consecutive effect days; stocks: each row's round-trip cost for a one-day hold).
 - Code: `src/phase3_calendar.py`, `src/signals/calendar.py`, `src/eval/stats.py`.
 
 ## Results
@@ -21,30 +21,30 @@ Do calendar dates or short return sequences predict returns in the in-sample uni
 
 | id    | description                                                                      |    n |   n_pattern |   est_bps |   ci_lo |   ci_hi |     t |   p_bh | years   | halves   |   t_liq |   xiu_bps |   cost_bps |   edge_bps | verdict   |
 |:------|:---------------------------------------------------------------------------------|-----:|------------:|----------:|--------:|--------:|------:|-------:|:--------|:---------|--------:|----------:|-----------:|-----------:|:----------|
-| C3-01 | Market (EW universe) return on Mon vs other days                                 | 2237 |         405 |      -1.7 |   -14.3 |    10.9 | -0.26 |  0.903 | 4/9     | True     |    0.12 |       0.5 |       15   |      -13.3 | rejected  |
-| C3-02 | Market (EW universe) return on Tue vs other days                                 | 2237 |         458 |       1.8 |    -9.5 |    13.2 |  0.32 |  0.893 | 3/9     | False    |    0.47 |       1.2 |       15   |      -13.2 | rejected  |
+| C3-01 | Market (EW universe) return on Mon vs other days                                 | 2237 |         405 |      -1.7 |   -14.3 |    10.9 | -0.26 |  0.918 | 4/9     | True     |    0.12 |       0.5 |       15   |      -13.3 | rejected  |
+| C3-02 | Market (EW universe) return on Tue vs other days                                 | 2237 |         458 |       1.8 |    -9.5 |    13.2 |  0.32 |  0.918 | 3/9     | False    |    0.47 |       1.2 |       15   |      -13.2 | rejected  |
 | C3-03 | Market (EW universe) return on Wed vs other days                                 | 2237 |         459 |       2.8 |    -9.1 |    14.7 |  0.46 |  0.858 | 3/9     | False    |    0.46 |       2   |       15   |      -12.2 | rejected  |
-| C3-04 | Market (EW universe) return on Thu vs other days                                 | 2237 |         462 |      -8.8 |   -20   |     2.5 | -1.53 |  0.504 | 7/9     | True     |   -1.45 |      -4.4 |       15   |       -6.2 | rejected  |
-| C3-05 | Market (EW universe) return on Fri vs other days                                 | 2237 |         453 |       5.8 |    -6.1 |    17.6 |  0.95 |  0.79  | 7/9     | True     |    0.34 |       0.8 |       15   |       -9.2 | rejected  |
-| C3-06 | Market return on the last session of a month + first 3 of the next vs other days | 2237 |         428 |       4.8 |    -6.4 |    16   |  0.84 |  0.801 | 8/9     | False    |    0.87 |       0.4 |        3.8 |        1   | rejected  |
-| C3-07 | Market return in Jan vs other months                                             | 2237 |         192 |       4.2 |    -9.1 |    17.6 |  0.62 |  0.844 | 4/9     | True     |    0.63 |       6.9 |        0.7 |        3.5 | rejected  |
-| C3-08 | Market return in Feb vs other months                                             | 2237 |         172 |      -6.7 |   -26.3 |    12.8 | -0.68 |  0.844 | 6/9     | True     |   -0.75 |      -6.8 |        0.8 |        6   | rejected  |
-| C3-09 | Market return in Mar vs other months                                             | 2237 |         197 |     -10.2 |   -44.1 |    23.7 | -0.59 |  0.844 | 5/9     | False    |   -0.52 |      -5.8 |        0.7 |        9.5 | rejected  |
-| C3-10 | Market return in Apr vs other months                                             | 2237 |         185 |       6.6 |   -14.9 |    28   |  0.6  |  0.844 | 3/9     | False    |    0.61 |       3.2 |        0.7 |        5.9 | rejected  |
-| C3-11 | Market return in May vs other months                                             | 2237 |         192 |      -0.4 |   -15.2 |    14.4 | -0.06 |  0.955 | 4/9     | False    |   -0.16 |      -0.7 |        0.7 |       -0.3 | rejected  |
-| C3-12 | Market return in Jun vs other months                                             | 2237 |         192 |      -3.2 |   -18.7 |    12.3 | -0.41 |  0.858 | 4/9     | False    |   -0.24 |      -3.2 |        0.7 |        2.5 | rejected  |
-| C3-13 | Market return in Jul vs other months                                             | 2237 |         190 |       8.3 |    -3.9 |    20.5 |  1.33 |  0.667 | 5/9     | True     |    1.16 |       6.5 |        0.7 |        7.6 | rejected  |
-| C3-14 | Market return in Aug vs other months                                             | 2237 |         191 |      -0.6 |   -14.8 |    13.5 | -0.09 |  0.955 | 5/9     | True     |   -0.06 |      -1.4 |        0.7 |       -0.1 | rejected  |
-| C3-15 | Market return in Sep vs other months                                             | 2237 |         183 |      -7.6 |   -23   |     7.9 | -0.96 |  0.79  | 5/9     | True     |   -0.76 |      -4.6 |        0.7 |        6.8 | rejected  |
+| C3-04 | Market (EW universe) return on Thu vs other days                                 | 2237 |         462 |      -8.8 |   -20   |     2.5 | -1.53 |  0.519 | 7/9     | True     |   -1.45 |      -4.4 |       15   |       -6.2 | rejected  |
+| C3-05 | Market (EW universe) return on Fri vs other days                                 | 2237 |         453 |       5.8 |    -6.1 |    17.6 |  0.95 |  0.751 | 7/9     | True     |    0.34 |       0.8 |       15   |       -9.2 | rejected  |
+| C3-06 | Market return on the last session of a month + first 3 of the next vs other days | 2237 |         428 |       4.8 |    -6.4 |    16   |  0.84 |  0.751 | 8/9     | False    |    0.87 |       0.4 |        3.8 |        1   | rejected  |
+| C3-07 | Market return in Jan vs other months                                             | 2237 |         192 |       4.2 |    -9.1 |    17.6 |  0.62 |  0.822 | 4/9     | True     |    0.63 |       6.9 |        0.7 |        3.5 | rejected  |
+| C3-08 | Market return in Feb vs other months                                             | 2237 |         172 |      -6.7 |   -26.3 |    12.8 | -0.68 |  0.818 | 6/9     | True     |   -0.75 |      -6.8 |        0.8 |        6   | rejected  |
+| C3-09 | Market return in Mar vs other months                                             | 2237 |         197 |     -10.2 |   -44.1 |    23.7 | -0.59 |  0.822 | 5/9     | False    |   -0.52 |      -5.8 |        0.7 |        9.5 | rejected  |
+| C3-10 | Market return in Apr vs other months                                             | 2237 |         185 |       6.6 |   -14.9 |    28   |  0.6  |  0.822 | 3/9     | False    |    0.61 |       3.2 |        0.7 |        5.9 | rejected  |
+| C3-11 | Market return in May vs other months                                             | 2237 |         192 |      -0.4 |   -15.2 |    14.4 | -0.06 |  0.969 | 4/9     | False    |   -0.16 |      -0.7 |        0.7 |       -0.3 | rejected  |
+| C3-12 | Market return in Jun vs other months                                             | 2237 |         192 |      -3.2 |   -18.7 |    12.3 | -0.41 |  0.868 | 4/9     | False    |   -0.24 |      -3.2 |        0.7 |        2.5 | rejected  |
+| C3-13 | Market return in Jul vs other months                                             | 2237 |         190 |       8.3 |    -3.9 |    20.5 |  1.33 |  0.637 | 5/9     | True     |    1.16 |       6.5 |        0.7 |        7.6 | rejected  |
+| C3-14 | Market return in Aug vs other months                                             | 2237 |         191 |      -0.6 |   -14.8 |    13.5 | -0.09 |  0.963 | 5/9     | True     |   -0.06 |      -1.4 |        0.7 |       -0.1 | rejected  |
+| C3-15 | Market return in Sep vs other months                                             | 2237 |         183 |      -7.6 |   -23   |     7.9 | -0.96 |  0.751 | 5/9     | True     |   -0.76 |      -4.6 |        0.7 |        6.8 | rejected  |
 | C3-16 | Market return in Oct vs other months                                             | 2237 |         191 |      -3.4 |   -17.9 |    11.2 | -0.45 |  0.858 | 6/9     | False    |   -0.54 |      -4.1 |        0.7 |        2.7 | rejected  |
-| C3-17 | Market return in Nov vs other months                                             | 2237 |         193 |      13.9 |    -1.5 |    29.2 |  1.77 |  0.374 | 7/9     | True     |    2.09 |      16.8 |        0.7 |       13.2 | rejected  |
-| C3-18 | Market return in Dec vs other months                                             | 2237 |         159 |      -1.6 |   -17.2 |    14   | -0.2  |  0.923 | 4/8     | False    |   -0.76 |      -8.8 |        0.8 |        0.9 | rejected  |
-| C3-19 | Market return on the session before a TSX holiday vs other days                  | 2237 |          79 |      18.3 |    -2.5 |    39.2 |  1.72 |  0.374 | 6/9     | True     |    1.37 |       2.1 |       15   |        3.3 | rejected  |
-| C3-20 | Market return on the session after a TSX holiday vs other days                   | 2237 |          79 |       4.1 |   -18.9 |    27.2 |  0.35 |  0.888 | 6/9     | False    |    0.32 |      -2   |       15   |      -10.9 | rejected  |
-| C3-21 | Market overnight (close->open) minus intraday (open->close) return               | 2237 |        2237 |       8.8 |     3.9 |    13.6 |  3.55 |  0.017 | 6/9     | True     |    2.44 |     nan   |       15   |       -6.2 | rejected  |
+| C3-17 | Market return in Nov vs other months                                             | 2237 |         193 |      13.9 |    -1.5 |    29.2 |  1.77 |  0.378 | 7/9     | True     |    2.09 |      16.8 |        0.7 |       13.2 | rejected  |
+| C3-18 | Market return in Dec vs other months                                             | 2237 |         159 |      -1.6 |   -17.2 |    14   | -0.2  |  0.918 | 4/8     | False    |   -0.76 |      -8.8 |        0.8 |        0.9 | rejected  |
+| C3-19 | Market return on the session before a TSX holiday vs other days                  | 2237 |          79 |      18.3 |    -2.5 |    39.2 |  1.72 |  0.378 | 6/9     | True     |    1.37 |       2.1 |       15   |        3.3 | rejected  |
+| C3-20 | Market return on the session after a TSX holiday vs other days                   | 2237 |          79 |       4.1 |   -18.9 |    27.2 |  0.35 |  0.908 | 6/9     | False    |    0.32 |      -2   |       15   |      -10.9 | rejected  |
+| C3-21 | Market overnight (close->open) minus intraday (open->close) return               | 2237 |        2237 |       8.8 |     3.9 |    13.6 |  3.55 |  0.027 | 6/9     | True     |    2.44 |     nan   |       15   |       -6.2 | rejected  |
 | C3-22 | Market down 3 sessions in a row -> market return close T+1 -> T+2 vs other days  | 2235 |         208 |      -3.7 |   -18.9 |    11.4 | -0.48 |  0.858 | 3/9     | True     |   -0.26 |      -4.5 |        7.7 |       -4   | rejected  |
 | C3-23 | Market up 3 sessions in a row -> market return close T+1 -> T+2 vs other days    | 2235 |         407 |       2.5 |    -7.2 |    12.1 |  0.5  |  0.858 | 6/9     | False    |    0.47 |       6.5 |        6.6 |       -4.1 | rejected  |
-| C3-44 | POST HOC: XIU overnight (close->open) minus intraday (open->close) return        | 2237 |        2237 |       3.6 |     0.2 |     7   |  2.1  |  0.374 | 6/9     | True     |    2.1  |     nan   |       15   |      -11.4 | rejected  |
+| C3-44 | POST HOC: XIU overnight (close->open) minus intraday (open->close) return        | 2237 |        2237 |       3.6 |     0.2 |     7   |  2.1  |  0.378 | 6/9     | True     |    2.1  |     nan   |       15   |      -11.4 | rejected  |
 
 C3-44 was added AFTER seeing C3-21 (is the overnight premium available in XIU, a cheap instrument?). It is labelled post hoc and counted in the multiple-testing denominator; treat it as a HYPOTHESIS.
 
@@ -54,26 +54,26 @@ C3-44 was added AFTER seeing C3-21 (is the overnight premium available in XIU, a
 
 | id    | description                                                                          |    n |   n_pattern |   est_bps |   ci_lo |   ci_hi |     t |   p_bh | years   | halves   |   t_liq |   cost_bps |   edge_bps | verdict   |
 |:------|:-------------------------------------------------------------------------------------|-----:|------------:|----------:|--------:|--------:|------:|-------:|:--------|:---------|--------:|-----------:|-----------:|:----------|
-| C3-24 | Stock 3+ consecutive down days -> close T+1 -> close T+2 return minus universe mean  | 2156 |       76314 |      -0.5 |    -4.4 |     3.4 | -0.25 |  0.903 | 5/9     | False    |    0.63 |       46.3 |      -45.8 | rejected  |
-| C3-25 | Stock 3+ consecutive down days -> open T+1 -> close T+1 return minus universe mean   | 2142 |       71205 |       3.3 |    -0.3 |     6.9 |  1.78 |  0.374 | 5/9     | True     |    1.95 |       45.9 |      -42.6 | rejected  |
-| C3-26 | Stock 3+ consecutive up days -> close T+1 -> close T+2 return minus universe mean    | 2146 |       83426 |      -3   |    -5.9 |     0   | -1.96 |  0.374 | 7/9     | True     |   -1.24 |       43.7 |      -40.7 | rejected  |
-| C3-27 | Stock 3+ consecutive up days -> open T+1 -> close T+1 return minus universe mean     | 2140 |       77959 |      -0.9 |    -3.8 |     1.9 | -0.65 |  0.844 | 5/9     | False    |   -1.12 |       43.1 |      -42.1 | rejected  |
-| C3-28 | Stock 5+ consecutive down days -> close T+1 -> close T+2 return minus universe mean  | 1219 |       17637 |      -3.5 |   -10.6 |     3.6 | -0.97 |  0.79  | 5/9     | True     |    1.68 |       46.6 |      -43.1 | rejected  |
-| C3-29 | Stock 5+ consecutive down days -> open T+1 -> close T+1 return minus universe mean   | 1162 |       16569 |       7.7 |     0.1 |    15.3 |  1.98 |  0.374 | 6/9     | True     |    2.42 |       46.2 |      -38.5 | rejected  |
-| C3-30 | Stock 5+ consecutive up days -> close T+1 -> close T+2 return minus universe mean    | 1495 |       21422 |      -0.2 |    -5.4 |     5   | -0.09 |  0.955 | 5/9     | False    |    0.75 |       42.3 |      -42   | rejected  |
-| C3-31 | Stock 5+ consecutive up days -> open T+1 -> close T+1 return minus universe mean     | 1429 |       20083 |       0.2 |    -3.9 |     4.3 |  0.08 |  0.955 | 4/9     | False    |    0.89 |       41.7 |      -41.5 | rejected  |
-| C3-32 | Stock big down day -> close T+1 -> close T+2 return minus universe mean              | 1017 |       17432 |       4.7 |    -3.5 |    13   |  1.13 |  0.759 | 6/9     | False    |    0.61 |       44.6 |      -39.8 | rejected  |
-| C3-33 | Stock big down day -> open T+1 -> close T+1 return minus universe mean               |  963 |       16440 |      -2.5 |    -9.9 |     4.9 | -0.67 |  0.844 | 5/9     | False    |    1.02 |       44.1 |      -41.6 | rejected  |
-| C3-34 | Stock big up day -> close T+1 -> close T+2 return minus universe mean                | 1440 |       20205 |       3.3 |    -3.3 |     9.8 |  0.97 |  0.79  | 5/9     | True     |    1.59 |       46.7 |      -43.4 | rejected  |
-| C3-35 | Stock big up day -> open T+1 -> close T+1 return minus universe mean                 | 1375 |       18942 |      -8.9 |   -15.7 |    -2.1 | -2.58 |  0.22  | 7/9     | True     |   -1    |       46.3 |      -37.4 | rejected  |
-| C3-36 | Stock gap down at the open of T -> close T+1 -> close T+2 return minus universe mean |   76 |        3029 |      11.7 |   -13.5 |    36.9 |  0.91 |  0.796 | 5/9     | False    |    0.89 |       44.9 |      -33.2 | rejected  |
-| C3-37 | Stock gap down at the open of T -> open T+1 -> close T+1 return minus universe mean  |   68 |        2862 |     -37   |   -77.3 |     3.3 | -1.8  |  0.374 | 7/9     | True     |   -1.58 |       44.3 |       -7.3 | rejected  |
-| C3-38 | Stock gap up at the open of T -> close T+1 -> close T+2 return minus universe mean   |   69 |        2274 |     -11.5 |   -63.5 |    40.4 | -0.44 |  0.858 | 5/9     | False    |   -0.2  |       47.2 |      -35.7 | rejected  |
-| C3-39 | Stock gap up at the open of T -> open T+1 -> close T+1 return minus universe mean    |   62 |        2163 |     -49.5 |  -125.4 |    26.4 | -1.28 |  0.681 | 5/9     | True     |   -1.2  |       46.9 |        2.6 | rejected  |
-| C3-40 | Stock down day on heavy volume -> close T+1 -> close T+2 return minus universe mean  | 1847 |       30509 |       3.2 |    -1.9 |     8.2 |  1.22 |  0.702 | 5/9     | False    |    2.21 |       48.7 |      -45.5 | rejected  |
-| C3-41 | Stock down day on heavy volume -> open T+1 -> close T+1 return minus universe mean   | 1800 |       28561 |      -2   |    -6.8 |     2.8 | -0.81 |  0.801 | 5/9     | False    |    0.82 |       48.2 |      -46.2 | rejected  |
-| C3-42 | Stock up day on heavy volume -> close T+1 -> close T+2 return minus universe mean    | 2015 |       33897 |      -2.2 |    -7   |     2.7 | -0.88 |  0.798 | 6/9     | True     |   -0.24 |       51   |      -48.8 | rejected  |
-| C3-43 | Stock up day on heavy volume -> open T+1 -> close T+1 return minus universe mean     | 1975 |       31651 |      -4.5 |    -9.4 |     0.3 | -1.83 |  0.374 | 6/9     | True     |   -0.88 |       50.5 |      -46   | rejected  |
+| C3-24 | Stock 3+ consecutive down days -> close T+1 -> close T+2 return minus universe mean  | 2156 |       76314 |      -0.5 |    -4.4 |     3.4 | -0.25 |  0.918 | 5/9     | False    |    0.63 |       46.3 |      -45.8 | rejected  |
+| C3-25 | Stock 3+ consecutive down days -> open T+1 -> close T+1 return minus universe mean   | 2142 |       71205 |       3.3 |    -0.3 |     6.9 |  1.78 |  0.378 | 5/9     | True     |    1.95 |       45.9 |      -42.6 | rejected  |
+| C3-26 | Stock 3+ consecutive up days -> close T+1 -> close T+2 return minus universe mean    | 2146 |       83426 |      -3   |    -5.9 |     0   | -1.96 |  0.378 | 7/9     | True     |   -1.24 |       43.7 |      -40.7 | rejected  |
+| C3-27 | Stock 3+ consecutive up days -> open T+1 -> close T+1 return minus universe mean     | 2140 |       77959 |      -0.9 |    -3.8 |     1.9 | -0.65 |  0.822 | 5/9     | False    |   -1.12 |       43.1 |      -42.1 | rejected  |
+| C3-28 | Stock 5+ consecutive down days -> close T+1 -> close T+2 return minus universe mean  | 1219 |       17637 |      -3.5 |   -10.6 |     3.6 | -0.97 |  0.751 | 5/9     | True     |    1.68 |       46.6 |      -43.1 | rejected  |
+| C3-29 | Stock 5+ consecutive down days -> open T+1 -> close T+1 return minus universe mean   | 1162 |       16569 |       7.7 |     0.1 |    15.3 |  1.98 |  0.378 | 6/9     | True     |    2.42 |       46.2 |      -38.5 | rejected  |
+| C3-30 | Stock 5+ consecutive up days -> close T+1 -> close T+2 return minus universe mean    | 1495 |       21422 |      -0.2 |    -5.4 |     5   | -0.09 |  0.963 | 5/9     | False    |    0.75 |       42.3 |      -42   | rejected  |
+| C3-31 | Stock 5+ consecutive up days -> open T+1 -> close T+1 return minus universe mean     | 1429 |       20083 |       0.2 |    -3.9 |     4.3 |  0.08 |  0.963 | 4/9     | False    |    0.89 |       41.7 |      -41.5 | rejected  |
+| C3-32 | Stock big down day -> close T+1 -> close T+2 return minus universe mean              | 1017 |       17432 |       4.7 |    -3.5 |    13   |  1.13 |  0.751 | 6/9     | False    |    0.61 |       44.6 |      -39.8 | rejected  |
+| C3-33 | Stock big down day -> open T+1 -> close T+1 return minus universe mean               |  963 |       16440 |      -2.5 |    -9.9 |     4.9 | -0.67 |  0.818 | 5/9     | False    |    1.02 |       44.1 |      -41.6 | rejected  |
+| C3-34 | Stock big up day -> close T+1 -> close T+2 return minus universe mean                | 1440 |       20205 |       3.3 |    -3.3 |     9.8 |  0.97 |  0.751 | 5/9     | True     |    1.59 |       46.7 |      -43.4 | rejected  |
+| C3-35 | Stock big up day -> open T+1 -> close T+1 return minus universe mean                 | 1375 |       18942 |      -8.9 |   -15.7 |    -2.1 | -2.58 |  0.349 | 7/9     | True     |   -1    |       46.3 |      -37.4 | rejected  |
+| C3-36 | Stock gap down at the open of T -> close T+1 -> close T+2 return minus universe mean |   76 |        3029 |      11.7 |   -13.5 |    36.9 |  0.91 |  0.751 | 5/9     | False    |    0.89 |       44.9 |      -33.2 | rejected  |
+| C3-37 | Stock gap down at the open of T -> open T+1 -> close T+1 return minus universe mean  |   68 |        2862 |     -37   |   -77.3 |     3.3 | -1.8  |  0.378 | 7/9     | True     |   -1.58 |       44.3 |       -7.3 | rejected  |
+| C3-38 | Stock gap up at the open of T -> close T+1 -> close T+2 return minus universe mean   |   69 |        2274 |     -11.5 |   -63.5 |    40.4 | -0.44 |  0.86  | 5/9     | False    |   -0.2  |       47.2 |      -35.7 | rejected  |
+| C3-39 | Stock gap up at the open of T -> open T+1 -> close T+1 return minus universe mean    |   62 |        2163 |     -49.5 |  -125.4 |    26.4 | -1.28 |  0.64  | 5/9     | True     |   -1.2  |       46.9 |        2.6 | rejected  |
+| C3-40 | Stock down day on heavy volume -> close T+1 -> close T+2 return minus universe mean  | 1847 |       30509 |       3.2 |    -1.9 |     8.2 |  1.22 |  0.679 | 5/9     | False    |    2.21 |       48.7 |      -45.5 | rejected  |
+| C3-41 | Stock down day on heavy volume -> open T+1 -> close T+1 return minus universe mean   | 1800 |       28561 |      -2   |    -6.8 |     2.8 | -0.81 |  0.751 | 5/9     | False    |    0.82 |       48.2 |      -46.2 | rejected  |
+| C3-42 | Stock up day on heavy volume -> close T+1 -> close T+2 return minus universe mean    | 2015 |       33897 |      -2.2 |    -7   |     2.7 | -0.88 |  0.751 | 6/9     | True     |   -0.24 |       51   |      -48.8 | rejected  |
+| C3-43 | Stock up day on heavy volume -> open T+1 -> close T+1 return minus universe mean     | 1975 |       31651 |      -4.5 |    -9.4 |     0.3 | -1.83 |  0.378 | 6/9     | True     |   -0.88 |       50.5 |      -46   | rejected  |
 
 ![stock](figs/03_calendar_stock.png)
 
@@ -81,50 +81,50 @@ C3-44 was added AFTER seeing C3-21 (is the overnight premium available in XIU, a
 
 | id    | why                                                                                                                                          |
 |:------|:---------------------------------------------------------------------------------------------------------------------------------------------|
-| C3-01 | BH q=0.1 not met (p_bh=0.903); |t|=0.26 < 3.0; same sign 4/9 years; liquid sub-universe t=0.12; edge after costs -13.3 bps                   |
-| C3-02 | BH q=0.1 not met (p_bh=0.893); |t|=0.32 < 3.0; same sign 3/9 years; halves disagree; liquid sub-universe t=0.47; edge after costs -13.2 bps  |
+| C3-01 | BH q=0.1 not met (p_bh=0.918); |t|=0.26 < 3.0; same sign 4/9 years; liquid sub-universe t=0.12; edge after costs -13.3 bps                   |
+| C3-02 | BH q=0.1 not met (p_bh=0.918); |t|=0.32 < 3.0; same sign 3/9 years; halves disagree; liquid sub-universe t=0.47; edge after costs -13.2 bps  |
 | C3-03 | BH q=0.1 not met (p_bh=0.858); |t|=0.46 < 3.0; same sign 3/9 years; halves disagree; liquid sub-universe t=0.46; edge after costs -12.2 bps  |
-| C3-04 | BH q=0.1 not met (p_bh=0.504); |t|=1.53 < 3.0; liquid sub-universe t=-1.45; edge after costs -6.2 bps                                        |
-| C3-05 | BH q=0.1 not met (p_bh=0.790); |t|=0.95 < 3.0; liquid sub-universe t=0.34; edge after costs -9.2 bps                                         |
-| C3-06 | BH q=0.1 not met (p_bh=0.801); |t|=0.84 < 3.0; halves disagree; liquid sub-universe t=0.87                                                   |
-| C3-07 | BH q=0.1 not met (p_bh=0.844); |t|=0.62 < 3.0; same sign 4/9 years; liquid sub-universe t=0.63                                               |
-| C3-08 | BH q=0.1 not met (p_bh=0.844); |t|=0.68 < 3.0; liquid sub-universe t=-0.75                                                                   |
-| C3-09 | BH q=0.1 not met (p_bh=0.844); |t|=0.59 < 3.0; same sign 5/9 years; halves disagree; liquid sub-universe t=-0.52                             |
-| C3-10 | BH q=0.1 not met (p_bh=0.844); |t|=0.60 < 3.0; same sign 3/9 years; halves disagree; liquid sub-universe t=0.61                              |
-| C3-11 | BH q=0.1 not met (p_bh=0.955); |t|=0.06 < 3.0; same sign 4/9 years; halves disagree; liquid sub-universe t=-0.16; edge after costs -0.3 bps  |
-| C3-12 | BH q=0.1 not met (p_bh=0.858); |t|=0.41 < 3.0; same sign 4/9 years; halves disagree; liquid sub-universe t=-0.24                             |
-| C3-13 | BH q=0.1 not met (p_bh=0.667); |t|=1.33 < 3.0; same sign 5/9 years; liquid sub-universe t=1.16                                               |
-| C3-14 | BH q=0.1 not met (p_bh=0.955); |t|=0.09 < 3.0; same sign 5/9 years; liquid sub-universe t=-0.06; edge after costs -0.1 bps                   |
-| C3-15 | BH q=0.1 not met (p_bh=0.790); |t|=0.96 < 3.0; same sign 5/9 years; liquid sub-universe t=-0.76                                              |
+| C3-04 | BH q=0.1 not met (p_bh=0.519); |t|=1.53 < 3.0; liquid sub-universe t=-1.45; edge after costs -6.2 bps                                        |
+| C3-05 | BH q=0.1 not met (p_bh=0.751); |t|=0.95 < 3.0; liquid sub-universe t=0.34; edge after costs -9.2 bps                                         |
+| C3-06 | BH q=0.1 not met (p_bh=0.751); |t|=0.84 < 3.0; halves disagree; liquid sub-universe t=0.87                                                   |
+| C3-07 | BH q=0.1 not met (p_bh=0.822); |t|=0.62 < 3.0; same sign 4/9 years; liquid sub-universe t=0.63                                               |
+| C3-08 | BH q=0.1 not met (p_bh=0.818); |t|=0.68 < 3.0; liquid sub-universe t=-0.75                                                                   |
+| C3-09 | BH q=0.1 not met (p_bh=0.822); |t|=0.59 < 3.0; same sign 5/9 years; halves disagree; liquid sub-universe t=-0.52                             |
+| C3-10 | BH q=0.1 not met (p_bh=0.822); |t|=0.60 < 3.0; same sign 3/9 years; halves disagree; liquid sub-universe t=0.61                              |
+| C3-11 | BH q=0.1 not met (p_bh=0.969); |t|=0.06 < 3.0; same sign 4/9 years; halves disagree; liquid sub-universe t=-0.16; edge after costs -0.3 bps  |
+| C3-12 | BH q=0.1 not met (p_bh=0.868); |t|=0.41 < 3.0; same sign 4/9 years; halves disagree; liquid sub-universe t=-0.24                             |
+| C3-13 | BH q=0.1 not met (p_bh=0.637); |t|=1.33 < 3.0; same sign 5/9 years; liquid sub-universe t=1.16                                               |
+| C3-14 | BH q=0.1 not met (p_bh=0.963); |t|=0.09 < 3.0; same sign 5/9 years; liquid sub-universe t=-0.06; edge after costs -0.1 bps                   |
+| C3-15 | BH q=0.1 not met (p_bh=0.751); |t|=0.96 < 3.0; same sign 5/9 years; liquid sub-universe t=-0.76                                              |
 | C3-16 | BH q=0.1 not met (p_bh=0.858); |t|=0.45 < 3.0; halves disagree; liquid sub-universe t=-0.54                                                  |
-| C3-17 | BH q=0.1 not met (p_bh=0.374); |t|=1.77 < 3.0                                                                                                |
-| C3-18 | BH q=0.1 not met (p_bh=0.923); |t|=0.20 < 3.0; same sign 4/8 years; halves disagree; liquid sub-universe t=-0.76                             |
-| C3-19 | BH q=0.1 not met (p_bh=0.374); |t|=1.72 < 3.0; liquid sub-universe t=1.37                                                                    |
-| C3-20 | BH q=0.1 not met (p_bh=0.888); |t|=0.35 < 3.0; halves disagree; liquid sub-universe t=0.32; edge after costs -10.9 bps                       |
+| C3-17 | BH q=0.1 not met (p_bh=0.378); |t|=1.77 < 3.0                                                                                                |
+| C3-18 | BH q=0.1 not met (p_bh=0.918); |t|=0.20 < 3.0; same sign 4/8 years; halves disagree; liquid sub-universe t=-0.76                             |
+| C3-19 | BH q=0.1 not met (p_bh=0.378); |t|=1.72 < 3.0; liquid sub-universe t=1.37                                                                    |
+| C3-20 | BH q=0.1 not met (p_bh=0.908); |t|=0.35 < 3.0; halves disagree; liquid sub-universe t=0.32; edge after costs -10.9 bps                       |
 | C3-21 | edge after costs -6.2 bps                                                                                                                    |
 | C3-22 | BH q=0.1 not met (p_bh=0.858); |t|=0.48 < 3.0; same sign 3/9 years; liquid sub-universe t=-0.26; edge after costs -4.0 bps                   |
 | C3-23 | BH q=0.1 not met (p_bh=0.858); |t|=0.50 < 3.0; halves disagree; liquid sub-universe t=0.47; edge after costs -4.1 bps                        |
-| C3-24 | BH q=0.1 not met (p_bh=0.903); |t|=0.25 < 3.0; same sign 5/9 years; halves disagree; liquid sub-universe t=0.63; edge after costs -45.8 bps  |
-| C3-25 | BH q=0.1 not met (p_bh=0.374); |t|=1.78 < 3.0; same sign 5/9 years; liquid sub-universe t=1.95; edge after costs -42.6 bps                   |
-| C3-26 | BH q=0.1 not met (p_bh=0.374); |t|=1.96 < 3.0; liquid sub-universe t=-1.24; edge after costs -40.7 bps                                       |
-| C3-27 | BH q=0.1 not met (p_bh=0.844); |t|=0.65 < 3.0; same sign 5/9 years; halves disagree; liquid sub-universe t=-1.12; edge after costs -42.1 bps |
-| C3-28 | BH q=0.1 not met (p_bh=0.790); |t|=0.97 < 3.0; same sign 5/9 years; liquid sub-universe t=1.68; edge after costs -43.1 bps                   |
-| C3-29 | BH q=0.1 not met (p_bh=0.374); |t|=1.98 < 3.0; edge after costs -38.5 bps                                                                    |
-| C3-30 | BH q=0.1 not met (p_bh=0.955); |t|=0.09 < 3.0; same sign 5/9 years; halves disagree; liquid sub-universe t=0.75; edge after costs -42.0 bps  |
-| C3-31 | BH q=0.1 not met (p_bh=0.955); |t|=0.08 < 3.0; same sign 4/9 years; halves disagree; liquid sub-universe t=0.89; edge after costs -41.5 bps  |
-| C3-32 | BH q=0.1 not met (p_bh=0.759); |t|=1.13 < 3.0; halves disagree; liquid sub-universe t=0.61; edge after costs -39.8 bps                       |
-| C3-33 | BH q=0.1 not met (p_bh=0.844); |t|=0.67 < 3.0; same sign 5/9 years; halves disagree; liquid sub-universe t=1.02; edge after costs -41.6 bps  |
-| C3-34 | BH q=0.1 not met (p_bh=0.790); |t|=0.97 < 3.0; same sign 5/9 years; liquid sub-universe t=1.59; edge after costs -43.4 bps                   |
-| C3-35 | BH q=0.1 not met (p_bh=0.220); |t|=2.58 < 3.0; liquid sub-universe t=-1.00; edge after costs -37.4 bps                                       |
-| C3-36 | BH q=0.1 not met (p_bh=0.796); |t|=0.91 < 3.0; same sign 5/9 years; halves disagree; liquid sub-universe t=0.89; edge after costs -33.2 bps  |
-| C3-37 | BH q=0.1 not met (p_bh=0.374); |t|=1.80 < 3.0; liquid sub-universe t=-1.58; edge after costs -7.3 bps                                        |
-| C3-38 | BH q=0.1 not met (p_bh=0.858); |t|=0.44 < 3.0; same sign 5/9 years; halves disagree; liquid sub-universe t=-0.20; edge after costs -35.7 bps |
-| C3-39 | BH q=0.1 not met (p_bh=0.681); |t|=1.28 < 3.0; same sign 5/9 years; liquid sub-universe t=-1.20                                              |
-| C3-40 | BH q=0.1 not met (p_bh=0.702); |t|=1.22 < 3.0; same sign 5/9 years; halves disagree; edge after costs -45.5 bps                              |
-| C3-41 | BH q=0.1 not met (p_bh=0.801); |t|=0.81 < 3.0; same sign 5/9 years; halves disagree; liquid sub-universe t=0.82; edge after costs -46.2 bps  |
-| C3-42 | BH q=0.1 not met (p_bh=0.798); |t|=0.88 < 3.0; liquid sub-universe t=-0.24; edge after costs -48.8 bps                                       |
-| C3-43 | BH q=0.1 not met (p_bh=0.374); |t|=1.83 < 3.0; liquid sub-universe t=-0.88; edge after costs -46.0 bps                                       |
-| C3-44 | BH q=0.1 not met (p_bh=0.374); |t|=2.10 < 3.0; edge after costs -11.4 bps                                                                    |
+| C3-24 | BH q=0.1 not met (p_bh=0.918); |t|=0.25 < 3.0; same sign 5/9 years; halves disagree; liquid sub-universe t=0.63; edge after costs -45.8 bps  |
+| C3-25 | BH q=0.1 not met (p_bh=0.378); |t|=1.78 < 3.0; same sign 5/9 years; liquid sub-universe t=1.95; edge after costs -42.6 bps                   |
+| C3-26 | BH q=0.1 not met (p_bh=0.378); |t|=1.96 < 3.0; liquid sub-universe t=-1.24; edge after costs -40.7 bps                                       |
+| C3-27 | BH q=0.1 not met (p_bh=0.822); |t|=0.65 < 3.0; same sign 5/9 years; halves disagree; liquid sub-universe t=-1.12; edge after costs -42.1 bps |
+| C3-28 | BH q=0.1 not met (p_bh=0.751); |t|=0.97 < 3.0; same sign 5/9 years; liquid sub-universe t=1.68; edge after costs -43.1 bps                   |
+| C3-29 | BH q=0.1 not met (p_bh=0.378); |t|=1.98 < 3.0; edge after costs -38.5 bps                                                                    |
+| C3-30 | BH q=0.1 not met (p_bh=0.963); |t|=0.09 < 3.0; same sign 5/9 years; halves disagree; liquid sub-universe t=0.75; edge after costs -42.0 bps  |
+| C3-31 | BH q=0.1 not met (p_bh=0.963); |t|=0.08 < 3.0; same sign 4/9 years; halves disagree; liquid sub-universe t=0.89; edge after costs -41.5 bps  |
+| C3-32 | BH q=0.1 not met (p_bh=0.751); |t|=1.13 < 3.0; halves disagree; liquid sub-universe t=0.61; edge after costs -39.8 bps                       |
+| C3-33 | BH q=0.1 not met (p_bh=0.818); |t|=0.67 < 3.0; same sign 5/9 years; halves disagree; liquid sub-universe t=1.02; edge after costs -41.6 bps  |
+| C3-34 | BH q=0.1 not met (p_bh=0.751); |t|=0.97 < 3.0; same sign 5/9 years; liquid sub-universe t=1.59; edge after costs -43.4 bps                   |
+| C3-35 | BH q=0.1 not met (p_bh=0.349); |t|=2.58 < 3.0; liquid sub-universe t=-1.00; edge after costs -37.4 bps                                       |
+| C3-36 | BH q=0.1 not met (p_bh=0.751); |t|=0.91 < 3.0; same sign 5/9 years; halves disagree; liquid sub-universe t=0.89; edge after costs -33.2 bps  |
+| C3-37 | BH q=0.1 not met (p_bh=0.378); |t|=1.80 < 3.0; liquid sub-universe t=-1.58; edge after costs -7.3 bps                                        |
+| C3-38 | BH q=0.1 not met (p_bh=0.860); |t|=0.44 < 3.0; same sign 5/9 years; halves disagree; liquid sub-universe t=-0.20; edge after costs -35.7 bps |
+| C3-39 | BH q=0.1 not met (p_bh=0.640); |t|=1.28 < 3.0; same sign 5/9 years; liquid sub-universe t=-1.20                                              |
+| C3-40 | BH q=0.1 not met (p_bh=0.679); |t|=1.22 < 3.0; same sign 5/9 years; halves disagree; edge after costs -45.5 bps                              |
+| C3-41 | BH q=0.1 not met (p_bh=0.751); |t|=0.81 < 3.0; same sign 5/9 years; halves disagree; liquid sub-universe t=0.82; edge after costs -46.2 bps  |
+| C3-42 | BH q=0.1 not met (p_bh=0.751); |t|=0.88 < 3.0; liquid sub-universe t=-0.24; edge after costs -48.8 bps                                       |
+| C3-43 | BH q=0.1 not met (p_bh=0.378); |t|=1.83 < 3.0; liquid sub-universe t=-0.88; edge after costs -46.0 bps                                       |
+| C3-44 | BH q=0.1 not met (p_bh=0.378); |t|=2.10 < 3.0; edge after costs -11.4 bps                                                                    |
 
 ### Context: mean daily returns, in-sample
 
@@ -144,4 +144,4 @@ No calendar or sequence effect passes the pre-registered bar. Rejected, by the c
 
 ## Registry delta
 
-44 candidates added (C3-01..C3-43 pre-registered, C3-44 post hoc); cumulative 44.
+44 candidates added (C3-01..C3-43 pre-registered, C3-44 post hoc); cumulative 70.

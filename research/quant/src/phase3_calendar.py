@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from research.quant.src import config
-from research.quant.src.eval import registry
+from research.quant.src.eval import registry, series
 from research.quant.src.eval.stats import bh_fdr, nw_dummy, nw_mean
 from research.quant.src.signals.calendar import session_attributes
 
@@ -113,6 +113,8 @@ def market_test(c: dict, mkt: pd.DataFrame, att: pd.DataFrame, mkt_liq: pd.DataF
             y = mkt.xiu_overnight - mkt.xiu_intraday
             y_liq = y
         r, r_liq, r_x = nw_mean(y, LAGS), nw_mean(y_liq, LAGS), None
+        if c["kind"] == "overnight":
+            series.save(c["id"], y, y_liq, net=y - XIU_COST, lags=LAGS)
         yearly = y.groupby(y.index.year).mean()
         h1, h2 = y[y.index < HALF_SPLIT].mean(), y[y.index >= HALF_SPLIT].mean()
         cost_per_day = XIU_COST        # capturing overnight instead of intraday = 1 round trip a day
@@ -153,6 +155,8 @@ def stock_test(c: dict, p: pd.DataFrame) -> dict:
     x = excess(q, m)
     liq = q.dollar_vol_60 >= LIQUID_DV
     x_liq = excess(q[liq], m[liq])
+    day_cost = q[m].groupby("date").cost_bps.mean().reindex(x.index) / 1e4
+    series.save(c["id"], x, x_liq, net=x - day_cost, lags=LAGS)
     yearly = x.groupby(x.index.year).mean()
     cost = q.loc[m, "cost_bps"].mean() / 1e4
     return dict(r=nw_mean(x, LAGS), r_liq=nw_mean(x_liq, LAGS), r_x=None, yearly=yearly,
