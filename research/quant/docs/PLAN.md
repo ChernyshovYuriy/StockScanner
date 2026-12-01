@@ -123,3 +123,66 @@ minus intraday, +8.8 bps/day, t=3.55, BH p=0.017, stable) passed the statistics;
 not significant, below any realistic cost. Every day-of-week, month, holiday, market-streak
 and stock-sequence pattern has |t| < 2.6. Verdict: no calendar or sequence effect survives.
 Registry: 44 tested (cumulative 44). Next: Phase 4 (cross-sectional stat-arb). Stop for review.
+
+## Phase 4: cross-sectional statistical arbitrage (2026-12-01)
+
+**Question.** After removing the market and sector (or statistical) factors, do stocks'
+residual returns mean-revert at short horizons, or do related pairs converge, strongly enough
+to survive multiple testing, stability checks and realistic costs, when trades happen no
+earlier than the close (or open) of T+1?
+
+**Data.** Phase 1 panel (in-sample, holdout guard on) for universe rows and outcomes; residuals
+are estimated on the session grid of every ticker ever in the universe, plus XIU and 11
+Canadian sector ETFs (XEG, XFN, XGD, XMA, XRE, XIT, XUT, XST, ZIN, PPLN, ZJG).
+
+**Factor models (all point in time: estimates use data up to T-1, applied to T's return).**
+- M0 raw: no factor removed (the stock's own return).
+- M1 market: residual = r - beta * m; m = equal-weighted universe return; beta from a rolling
+  120-session regression (min 60).
+- M2 market + sector: two-factor rolling regression on m and (sector ETF - m); the sector ETF
+  for a stock is the one with the highest correlation to it over the trailing 252 sessions,
+  reassigned at each month-end (covers names without a BlackRock sector).
+- M3 PCA: 5 statistical factors fitted at each month-end on the trailing 252 sessions of
+  standardized returns of universe stocks with >= 200 returns; next month's residual = the
+  part of each day's cross-section not explained by those loadings (Avellaneda-Lee style).
+
+**Signal.** s(L) = -(sum of the last L residuals) / (60-session residual vol x sqrt(L)), for
+L = 1 and 5: high s = the stock fell relative to its factors.
+
+**Candidates (registered before computing): 26 -> cumulative 70.**
+- C4-01..24: 4 models x 2 lookbacks x 3 outcomes: `fwd_oc_1` (open T+1 -> close T+1, copied
+  opens dropped), `fwd_cc_1`, `fwd_cc_5` (from close T+1).
+  Statistic: daily Spearman rank IC of s with the outcome across the universe (days with >= 30
+  names), mean IC with Newey-West t (5 lags; 10 for fwd_cc_5).
+  Economics: equal-weighted top-minus-bottom decile portfolio. fwd_oc_1: a full round trip
+  every day on both legs. fwd_cc_h: rebalanced every h sessions (averaged over the h start
+  offsets), cost = weight changes x each name's one-way cost (half its bucket round trip).
+  Long-only view reported too: top decile minus the universe, net of its own costs.
+- C4-25 pairs, distance method (Gatev et al.): at each month-end, among liquid names
+  (>= $5M/day) in the same sector-ETF group with full 252-session histories, the 20 pairs with
+  the smallest squared distance between normalized total-return indices; next month, open a
+  pair when its spread is >= 2 formation std from its formation mean (signal at close T, trade
+  at close T+1), close when the spread crosses its mean or at month-end; long the laggard,
+  short the leader, half capital each; committed-capital daily returns; cost per round trip
+  0.5 x (both names' round-trip bps).
+- C4-26 pairs, cointegration: same, but pairs must also pass Engle-Granger on log indices
+  (p < 0.05 in the formation window); the 20 smallest-distance pairs among those.
+
+**Promotion (unchanged from Phase 3).** BH q = 0.10 over the whole registry (now 70); |t| >= 3;
+same sign in >= 6 of 9 years and both halves; liquid sub-universe (>= $5M/day) same sign with
+|t| >= 2 (pairs are liquid-only by construction); and the long-short portfolio positive after
+costs. Shorting is research-only (borrow not modelled), so the long-only view is reported for
+every candidate.
+
+**Kill.** Anything failing a criterion is rejected. Lookbacks (1, 5), windows (120, 252, 60),
+k = 5, thresholds (2 std, 20 pairs, $5M) are fixed now; no tuning after results.
+
+**Output.** `reports/04_statarb.md`, figures, registry rows C4-01..26.
+
+**Outcome (2026-12-01): 0 of 26 promoted** -> `reports/04_statarb.md`. Residual reversal from
+T+1 on: mean rank IC -0.004..+0.011, best |t| = 2.38 (M2, 1 day, open->close T+1); decile L/S
+gross 1-7 bps/day vs -13..-87 bps/day net. Pairs: distance and cointegrated both ~0 net
+(gross 0.2-0.6 bps/day). Pipeline check (not a candidate, untradable): the same residual
+signals vs the close T -> close T+1 return show IC +0.012/+0.013 (t 5.6/6.7, M2/M3), so the
+signals are right and the reversal is real but spent before the first tradable moment.
+Registry cumulative 70. Next: Phase 5 (HMM regimes). Stop for review.
