@@ -467,3 +467,12 @@ rules continuing causally (weights keep updating from trailing data). Pass: mean
 
 **Canada.** The same four definitions with Canadian costs and universe, in-sample only. A
 promotion there cannot be confirmed on spent data; it would justify only a forward paper record.
+
+### Phase 9 outcome (2026-12-01)
+
+0/4 promoted in both markets; the US holdout stays unused. US net (bps/day): C9-01 -23.4,
+C9-02 -15.9, C9-03 -11.5, C9-04 -6.4; Canada -79.9 / -51.2 / -34.0 / -15.9. The composite is
+negative even before costs (US -3.1, Canada -1.4 to -1.8 bps/day gross): walk-forward IC weights
+estimated from daily rank ICs of ~0.003 are noise and flip sign. Bands work as designed (US costs
+20.3 -> 8.8 bps/day), but on the best single US signal (post hoc) the widest band still nets
+-1.0 bps/day (t -0.4). Reports: `reports/us/09_combine.md`, `reports/09_combine.md`.
