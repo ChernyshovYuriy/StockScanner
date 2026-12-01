@@ -1,7 +1,9 @@
 """Rules of the clean layer: which splits/dividends are trusted, and instrument classes."""
 import pandas as pd
 
-from research.quant.src.data.build_clean import as_traded_factor, classify, verify_dividends, verify_splits
+import numpy as np
+
+from research.quant.src.data.build_clean import as_traded_factor, classify, scale_checks, verify_dividends, verify_splits
 
 
 def _close(values, start="2025-11-26"):
@@ -93,3 +95,40 @@ def test_classify_funds_and_index_levels():
     assert classify("QBTC.TO", "Common Stock", "Bitcoin Fund Unit") == "fund"
     assert classify("REI-UN.TO", "Common Stock", "RioCan Real Estate Investment Trust") == "trust_unit"
     assert classify("EIF.TO", "Common Stock", "Exchange Income Corporation") == "common"
+
+
+def _ret_vol(closes, vols):
+    c = _close(closes)
+    return c.pct_change(), pd.Series(vols, index=c.index, dtype=float), pd.Series(1.0, index=c.index)
+
+
+def test_one_day_scale_flip_is_quarantined():
+    r, v, s = _ret_vol([12] * 22 + [0.04, 12, 12.5], [700] * 25)       # BCT.V-like
+    q, bad, brk = scale_checks(r, v, s)
+    assert q[22] and q[23] and bad[22] and not bad[23] and not brk.any()
+
+
+def test_level_break_without_volume_flags_the_ticker():
+    r, v, s = _ret_vol([14.91] * 22 + [1491] * 5, [0] * 27)           # KML.TO-like
+    q, bad, brk = scale_checks(r, v, s)
+    assert brk[22] and q[22] and not bad.any()
+
+
+def test_real_crash_with_volume_is_kept():
+    r, v, s = _ret_vol([7.4] * 22 + [1.36, 1.28, 1.18], [212_300] * 22 + [8_515_700, 3e6, 2e6])  # VGCX.TO
+    q, bad, brk = scale_checks(r, v, s)
+    assert not q.any() and not brk.any()
+
+
+def test_split_day_is_not_a_scale_error():
+    c = _close([480.7] * 22 + [42.59, 40.2])                           # SHOP.TO 10:1, split applied
+    r = c.pct_change()
+    split = pd.Series(1.0, index=c.index); split.iloc[22] = 10.0
+    q, bad, brk = scale_checks(r, pd.Series(1e6, index=c.index), split)
+    assert not q.any() and not brk.any()
+
+
+def test_extreme_jump_quarantined_even_with_volume():
+    r, v, s = _ret_vol([3.6] * 22 + [0.005, 0.0055, 0.006], [600_000] * 22 + [50_627_785, 1.7e6, 6e5])  # RNX.TO
+    q, bad, brk = scale_checks(r, v, s)
+    assert q[22] and brk[22]

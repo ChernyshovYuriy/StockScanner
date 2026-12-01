@@ -124,6 +124,22 @@ Rules applied by build_clean (each found in the data, each tested):
   source: Yahoo daily (2018+) or BlackRock month-end; ours kept only if confirmed, else quarantined.
 - Index members with a stable level gap vs BlackRock have `as_traded_close` anchored (39 tickers).
 
+Added during Phase 1 (each found by checking the panel, each tested in tests/test_build_clean.py):
+- Price-scale errors both EODHD series share (no return cross-check can see them):
+  flips (>= 3x move reversed within 10 sessions, e.g. BCT.V 12 -> 0.04 -> 12) quarantined and
+  their inside bars given no valid price; level breaks (>= 5x without split and without 2x
+  volume, e.g. KML.TO 14.91 -> 1491 at zero volume) and any >= 20x day (RNX.TO -99.9% on a
+  rename) quarantined. The ticker is kept: excluding it removed 79 real companies whose break
+  was in a pre-listing junk era (NFI, Torex, Canopy), which would bias results.
+- Prices above $10,000 (2x the highest TSX member price ever, CSU $4,993) have no valid level.
+- Duplicates matched on returns, not levels (EODHD adjusts the same history differently:
+  BAM-A/BN, CURA.CN/CURA.TO), and year by year (MOGO/ORIO share history only from 2020);
+  share classes that trade identically (ATD-A/ATD) count as one company.
+- Classes `index` (S&P/TSX index levels listed as tickers) and `fund` (split-share funds,
+  physical/crypto trusts, closed-end funds) added; universe is CAD-only.
+- Extremes left in the panel were each checked and are real events with heavy volume
+  (VGCX, PAY, BLU, HCG, SONA crashes; MAXR, TRIL takeovers; BB/WEED/LAC rallies).
+
 Gate results (00_data_audit.md):
 - Universe: 155-392 names/day (median ~300); 30-40% of each pre-2020 year's names later
   delisted, i.e. survivors and the dead are both present.

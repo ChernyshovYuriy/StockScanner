@@ -31,7 +31,8 @@ def main() -> None:
     cls = sec.set_index("ticker").cls
     cols = ["ticker", "date", "close", "as_traded_close", "split_adj_close", "volume", "ret_tr", "ret_eodhd_adj",
             "liquid", "quarantine", "duplicate_of", "move_check", "gap_sessions", "zero_volume", "copied_open",
-            "ohlc_bad", "event_flag", "foreign_mixed", "dividend", "split_ratio", "ret_check", "level_anchored"]
+            "ohlc_bad", "event_flag", "foreign_mixed", "dividend", "split_ratio", "ret_check", "level_anchored",
+            "scale_flag", "bad_price", "scale_break_ticker"]
     b = pd.read_parquet(D / "bars.parquet", columns=cols)
     b["cls"] = b.ticker.map(cls)
     b["year"] = b.date.dt.year
@@ -46,11 +47,16 @@ def main() -> None:
     W(f"- securities by class: {sec.cls.value_counts().to_dict()}")
     W(f"- events: {ev.groupby(['kind', 'verdict']).size().to_dict()}")
     W(f"- duplicate pairs: {len(dup):,}; bars marked duplicate: {int(b.duplicate_of.notna().sum()):,}")
-    W(f"- tickers with volume on Canadian holidays (foreign_mixed, holiday bars dropped): {int(sec.foreign_mixed.sum())}\n")
+    W(f"- tickers with volume on Canadian holidays (foreign_mixed, holiday bars dropped): {int(sec.foreign_mixed.sum())}")
+    W(f"- price-scale errors shared by both EODHD series: flips (quarantined) {int(b.scale_flag.str.contains('flip').sum()):,} bars; "
+      f"level breaks {int(b.scale_flag.str.contains('break').sum()):,} in {int(sec.scale_break.sum())} tickers (break return quarantined, ticker kept); "
+      f"bars with no valid price level {int(b.bad_price.sum()):,}")
+    W("")
 
     # research universe: liquid common/trust, not duplicate
-    L = b[b.cls.isin(RESEARCH_CLASSES) & b.ticker.map(sec.set_index("ticker").currency).eq("CAD") & b.liquid & b.duplicate_of.isna() & ~b.foreign_mixed]
-    W("## 2. Research universe (load.py: common + trust units, >= $2 as traded, >= $1M median daily $ volume, "
+    L = b[b.cls.isin(RESEARCH_CLASSES) & b.ticker.map(sec.set_index("ticker").currency).eq("CAD") & b.liquid
+          & b.duplicate_of.isna() & ~b.foreign_mixed]
+    W("## 2. Research universe (load.py: common + trust units, CAD, >= $2 as traded, >= $1M median daily $ volume, "
       "no duplicates, no foreign_mixed tickers)\n")
     per_day = L.groupby("date").ticker.nunique()
     t = per_day.groupby(per_day.index.year).agg(["min", "median", "max"])

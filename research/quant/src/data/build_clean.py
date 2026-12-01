@@ -39,6 +39,12 @@ SPLIT_WINDOW = 3             # sessions either side of the split date to find th
 SPLIT_MIN_LOG = 0.10         # |log(1/ratio)| below this: too small to see in prices
 SPLIT_ABS_TOL = 0.05         # a large split's move must match log(1/ratio) within
 SPLIT_REL_TOL = 0.25         #   max(0.05, 25% of |log(1/ratio)|)
+FLIP_JUMP = 3.0             # scale flip: a >= 3x (or <= 1/3) one-day move...
+FLIP_WINDOW = 10            # ...reversed within 10 sessions...
+FLIP_BACK = 1.5             # ...to within 1.5x of the starting level
+BREAK_JUMP = 5.0            # unexplained level break: >= 5x without volume confirmation
+EXTREME_JUMP = 20.0         # >= 20x (-95% / +1900%) in a day with no split: never a real move
+MAX_PRICE = 10_000.0        # no TSX member ever traded above ~$5,000 (CSU 2025): higher = bad level
 SMALL_TOL = 0.02             # small split: raw-vs-adjusted log-return gap must match within this
 MOVE_CHECK = 0.20            # liquid bars with |total return| above this are verified
 LIQ_PRICE, LIQ_DOLLAR_VOL = 2.0, 1_000_000   # "liquid" for the move check (prior close, 60d median)
@@ -46,7 +52,11 @@ DISPUTE_TOL = 0.005         # daily return disagreement that needs a third sourc
 MONTH_TOL = 0.01            # month total return vs BlackRock's, to confirm ours
 LEVEL_MIN_GAP = 0.02        # BlackRock level anchor: only gaps above 2%...
 LEVEL_STABLE = 0.02         # ...that repeat (within 2%) in a neighbouring month
-DUP_MIN_DAYS = 20            # identical (close, volume>0) days for two tickers to be duplicates
+DUP_MIN_PRICE = 1.0         # duplicate search ignores closes below $1 (shared penny ticks)
+DUP_SHARE = 0.9             # returns within DUP_TOL of each other on >= 90% of the days both trade
+DUP_TOL = 0.0002            # 2 bps: true duplicates differ by rounding only; index ETFs (XIC/XIU) fail it
+DUP_SKIP_CLASSES = ("etf", "fund", "index", "other")   # not searched for duplicates
+DUP_MIN_DAYS = 20           # candidate: same rounded return on two consecutive days, this many times
 EXCHANGE_RANK = {"TO": 0, "V": 1, "CN": 2, "NEO": 3}
 
 
@@ -138,6 +148,49 @@ def as_traded_factor(index: pd.DatetimeIndex, splits: pd.DataFrame) -> pd.Series
     for d, ratio in zip(splits.date, splits.ratio):
         f[index < d] *= ratio
     return f
+
+
+def scale_checks(ret: pd.Series, volume: pd.Series, split_ratio: pd.Series):
+    """Price-scale errors that both EODHD series share, so no return cross-check sees them.
+
+    flip:  a jump of >= FLIP_JUMP that reverses within FLIP_WINDOW sessions (cumulative back
+           within FLIP_BACK, the reversal itself a big jump): BCT.V 12 -> 0.04 -> 12.
+           Returns over the episode are quarantined; bars inside it have no valid price.
+    break: a jump of >= BREAK_JUMP on a day with no applied split, not part of a flip, and
+           volume below 2x its prior 20-day median (KML.TO 14.91 -> 1491 at zero volume,
+           ITE.TO 20,971 -> 0.02), or any jump >= EXTREME_JUMP (RNX.TO 3.71 -> 0.005 on 50M
+           shares: a rename mixing two securities). A real crash (VGCX.TO -82% on 40x volume)
+           is kept. The break's return is quarantined; the ticker stays (the eras on either
+           side are handled by the $2 floor, MAX_PRICE and the volume filter).
+    Returns (quarantine_mask, bad_price_mask, break_mask) aligned to ret's index."""
+    x = np.log1p(ret.to_numpy(dtype=float))
+    n = len(x)
+    q = np.zeros(n, bool); bad = np.zeros(n, bool); brk = np.zeros(n, bool)
+    vol = volume.to_numpy(dtype=float)
+    med = pd.Series(vol).shift(1).rolling(20, min_periods=5).median().to_numpy()
+    split_day = (split_ratio.to_numpy(dtype=float) != 1.0)
+    i = 0
+    while i < n:
+        xi = x[i]
+        if np.isfinite(xi) and abs(xi) >= np.log(FLIP_JUMP) and not split_day[i]:
+            cum, done = xi, False
+            for k in range(1, FLIP_WINDOW + 1):
+                if i + k >= n or not np.isfinite(x[i + k]):
+                    break
+                cum += x[i + k]
+                if abs(x[i + k]) >= 0.7 * np.log(FLIP_JUMP) and abs(cum) < np.log(FLIP_BACK):
+                    q[i:i + k + 1] = True
+                    bad[i:i + k] = True
+                    i, done = i + k + 1, True
+                    break
+            if done:
+                continue
+            confirmed = np.isfinite(med[i]) and med[i] > 0 and vol[i] >= 2 * med[i]
+            if abs(xi) >= np.log(EXTREME_JUMP) or (abs(xi) >= np.log(BREAK_JUMP) and not confirmed):
+                q[i] = True
+                brk[i] = True
+        i += 1
+    return q, bad, brk
 
 
 def verify_dividends(close: pd.Series, dv: pd.DataFrame) -> pd.DataFrame:
@@ -236,6 +289,9 @@ def build(since: str) -> None:
         g["dividend"] = div
         g["ret_tr"] = (close * ratio + div) / prev - 1
         g["ret_eodhd_adj"] = g.adjusted_close / g.adjusted_close.shift() - 1
+        sq, sbad, sbrk = scale_checks(g["ret_tr"], g["volume"], ratio)
+        g["scale_flag"] = np.where(sbrk, "scale_break;", np.where(sq, "scale_flip;", ""))
+        g["bad_price"] = sbad
         g["gap_sessions"] = 0
         g["event_flag"] = flag
         g["ticker"] = t
@@ -300,6 +356,9 @@ def build(since: str) -> None:
     P(f"level-anchored to BlackRock: {int(bars.level_anchored.sum()):,} bars in {bars[bars.level_anchored].ticker.nunique()} tickers")
 
     # quality flags (information up to T)
+    # bars inside a scale flip, or above any price a TSX stock has traded at, have no valid level
+    bars["bad_price"] = bars.bad_price | (bars.as_traded_close > MAX_PRICE)
+    bars.loc[bars.bad_price, ["as_traded_close", "split_adj_close"]] = np.nan
     bars["prev_close"] = bars.groupby("ticker").close.shift()
     bars["prev_as_traded_close"] = bars.groupby("ticker").as_traded_close.shift()
     bars["zero_volume"] = bars.volume == 0
@@ -311,12 +370,35 @@ def build(since: str) -> None:
     bars["med_dollar_vol_60"] = dollar.groupby(bars.ticker).transform(lambda s: s.rolling(60, min_periods=20).median().shift())
     bars["liquid"] = (bars.prev_as_traded_close >= LIQ_PRICE) & (bars.med_dollar_vol_60 >= LIQ_DOLLAR_VOL)
 
-    # duplicates: identical (date, close, volume>0) under two tickers
-    dup = con.execute(f"""
-        WITH b AS (SELECT ticker, date, close, volume FROM prices WHERE date >= '{since}' AND volume > 0)
-        SELECT a.ticker a, b.ticker b, count(*) n, min(a.date) first, max(a.date) last
-        FROM b a JOIN b b ON a.date = b.date AND a.close = b.close AND a.volume = b.volume AND a.ticker < b.ticker
-        GROUP BY ALL HAVING count(*) >= {DUP_MIN_DAYS}""").df()
+    # duplicates: the same company under two tickers (renames, venue moves, interlistings,
+    # share classes EODHD copies). Candidates: the same daily return (rounded to 0.1%) on two
+    # consecutive days, >= DUP_MIN_DAYS times (chance matches between unrelated stocks are
+    # negligible). Verified: returns within DUP_TOL of each other on >= DUP_SHARE of the days both
+    # trade, checked MONTH BY MONTH (MOGO/ORIO share history only from 2020, ARIS/GCM from
+    # 2020-06). Returns, not price
+    # levels, because EODHD adjusts the two histories differently
+    # (BAM-A/BN, CURA.CN/CURA.TO). Closes >= $1 only, so penny ticks don't pair up.
+    dcon = duckdb.connect()
+    company = set(sym.loc[~sym.cls.isin(DUP_SKIP_CLASSES), "ticker"])   # ETFs track each other closely
+    dcon.register("bars_v", bars.loc[bars.ticker.isin(company), ["ticker", "date", "close", "volume", "ret_tr"]])
+    dup = dcon.execute(f"""
+        WITH b AS (SELECT ticker, date, close, ret_tr r0,
+                          lag(ret_tr) OVER (PARTITION BY ticker ORDER BY date) rp0
+                   FROM bars_v WHERE volume > 0),
+        f AS (SELECT ticker, date, round(r0, 3) r, round(rp0, 3) rp FROM b
+              WHERE close >= {DUP_MIN_PRICE} AND r0 IS NOT NULL AND rp0 IS NOT NULL
+                AND round(r0, 3) <> 0 AND round(rp0, 3) <> 0),
+        m AS (SELECT a.ticker a, b.ticker b, count(*) n FROM f a JOIN f b
+              ON a.date = b.date AND a.r = b.r AND a.rp = b.rp AND a.ticker < b.ticker
+              GROUP BY ALL HAVING count(*) >= {DUP_MIN_DAYS}),
+        g AS (SELECT ticker, date, r0 FROM b WHERE close >= {DUP_MIN_PRICE} AND r0 IS NOT NULL),
+        o AS (SELECT m.a, m.b, date_trunc('month', x.date) AS ym, count(*) overlap, min(x.date) first, max(x.date) last,
+                     avg(CASE WHEN abs(x.r0 - y.r0) < {DUP_TOL} THEN 1 ELSE 0 END) share
+              FROM m JOIN g x ON x.ticker = m.a JOIN g y ON y.ticker = m.b AND y.date = x.date
+              GROUP BY ALL)
+        SELECT m.a, m.b, m.n, o.ym, o.overlap, o.first, o.last, o.share FROM m JOIN o USING (a, b)
+        WHERE o.share >= {DUP_SHARE}""").df()
+    dcon.close()
     info = sym.set_index("ticker")
     def rank(t):
         code, ex = t.rsplit(".", 1)
@@ -324,17 +406,24 @@ def build(since: str) -> None:
     dup["canonical"] = [a if rank(a) <= rank(b) else b for a, b in zip(dup.a, dup.b)]
     dup["dropped"] = np.where(dup.canonical == dup.a, dup.b, dup.a)
     dup.to_parquet(OUT / "duplicates.parquet", index=False)
-    drop_keys = set()
-    for r in dup.itertuples():
-        drop_keys.add(r.dropped)
-    # mark rows of the dropped ticker on dates the canonical one also has
-    canon_dates = bars[bars.ticker.isin(set(dup.canonical))][["ticker", "date"]]
+    # mark rows of the dropped ticker, in the months the pair is a duplicate, on dates the
+    # canonical ticker also has a bar (vectorized: (dropped, month) -> canonical, then a date check)
+    dup["ym"] = pd.to_datetime(dup.ym).dt.to_period("M")
+    bars["ym"] = bars.date.dt.to_period("M")
+    pairs = dup[["dropped", "ym", "canonical"]].drop_duplicates(["dropped", "ym"]).rename(columns={"dropped": "ticker"})
+    hit = bars[["ticker", "date", "ym", "ret_tr"]].reset_index().merge(pairs, on=["ticker", "ym"])
+    have = bars[["ticker", "date", "ret_tr"]].reset_index().rename(
+        columns={"ticker": "canonical", "ret_tr": "canon_ret", "index": "canon_index"})
+    hit = hit.merge(have, on=["canonical", "date"], how="inner")
     bars["duplicate_of"] = None
-    for r in dup.itertuples():
-        cd = set(canon_dates[canon_dates.ticker == r.canonical].date)
-        m = (bars.ticker == r.dropped) & bars.date.isin(cd)
-        bars.loc[m & bars.duplicate_of.isna(), "duplicate_of"] = r.canonical
-    P(f"duplicate pairs: {len(dup)}; rows marked duplicate: {int(bars.duplicate_of.notna().sum()):,}")
+    bars.loc[hit["index"].to_numpy(), "duplicate_of"] = hit.canonical.to_numpy()
+    # inside a duplicate month, a day where the two returns differ (a splice, e.g. ARIS.TO on
+    # 2020-06-01 when GCM's history starts under it) can't be settled: quarantine the kept one
+    mism = hit[(hit.ret_tr - hit.canon_ret).abs() >= DUP_TOL]
+    bars.loc[mism.canon_index.to_numpy(), "event_flag"] = bars.loc[mism.canon_index.to_numpy(), "event_flag"] + "duplicate_mismatch;"
+    bars = bars.drop(columns="ym")
+    P(f"duplicate pairs: {dup[['a', 'b']].drop_duplicates().shape[0]} ({len(dup)} pair-months); "
+      f"rows marked duplicate: {int(bars.duplicate_of.notna().sum()):,}; mismatch days quarantined: {len(mism):,}")
 
     # move check on liquid bars (looks at T+1 and month-ends: a trust flag, never a feature)
     bars["ret_next"] = bars.groupby("ticker").ret_tr.shift(-1)
@@ -396,20 +485,23 @@ def build(since: str) -> None:
     # (volume on Canadian holidays) is a ticker-level warning only: its holiday bars are
     # already dropped, and quarantining its whole history would discard real data.
     bars["foreign_mixed"] = bars.ticker.isin(set(foreign.index))
+    bars["scale_break_ticker"] = bars.ticker.isin(set(bars.loc[bars.scale_flag.str.contains("scale_break"), "ticker"]))
     bars["quarantine"] = ((bars.move_check == "suspect_spike") | bars.event_flag.str.len().gt(0)
+                          | bars.scale_flag.str.len().gt(0)
                           | bars.ret_check.isin(["unresolved", "eodhd_confirmed_by_yahoo"]))
     keep = ["ticker", "date", "open", "high", "low", "close", "as_traded_close", "split_adj_close", "volume", "adjusted_close", "prev_close",
             "split_ratio", "dividend", "ret_tr", "ret_eodhd_adj", "gap_sessions", "med_dollar_vol_60", "liquid",
             "zero_volume", "copied_open", "ohlc_bad", "duplicate_of", "foreign_mixed", "event_flag", "move_check",
-            "level_anchored", "ret_check", "quarantine"]
+            "level_anchored", "ret_check", "scale_flag", "bad_price", "scale_break_ticker", "quarantine"]
     bars[keep].to_parquet(OUT / "bars.parquet", index=False)
 
     s = bars.groupby("ticker").agg(first=("date", "min"), last=("date", "max"), n_bars=("date", "size"),
                                    liquid_days=("liquid", "sum"), quarantined=("quarantine", "sum"))
     sec = sym.set_index("ticker").join(s, how="left")
     sec["foreign_mixed"] = sec.index.isin(set(foreign.index))
-    sec["duplicate_of"] = None
-    for r in dup.itertuples():
+    sec["scale_break"] = sec.index.isin(set(bars.loc[bars.scale_break_ticker, "ticker"]))
+    sec["duplicate_of"] = None   # ticker-level note only; the row-level flag in bars is what counts
+    for r in dup.drop_duplicates("dropped").itertuples():
         sec.loc[r.dropped, "duplicate_of"] = r.canonical
     sec.reset_index().to_parquet(OUT / "securities.parquet", index=False)
     P(f"securities: {len(sec):,}; by class: {sec.cls.value_counts().to_dict()}")

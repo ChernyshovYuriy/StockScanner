@@ -21,6 +21,8 @@ from typing import Iterable, Optional
 
 import pandas as pd
 
+from research.quant.src.config import assert_not_holdout
+
 ROOT = Path(__file__).resolve().parents[4]
 DERIVED = ROOT / "research" / "quant" / "data" / "derived"
 UNIVERSE_CLASSES = ("common", "trust_unit")
@@ -32,15 +34,18 @@ def securities() -> pd.DataFrame:
 
 def load_bars(start: Optional[str] = None, end: Optional[str] = None,
               columns: Optional[Iterable[str]] = None, universe_only: bool = True,
-              keep_quarantined: bool = False) -> pd.DataFrame:
-    """Bars in [start, end], with an `in_universe` column (and only those rows if universe_only)."""
+              keep_quarantined: bool = False, allow_holdout: bool = False) -> pd.DataFrame:
+    """Bars in [start, end], with an `in_universe` column (and only those rows if universe_only).
+
+    Holdout guard: end defaults to the in-sample end; an end inside the locked holdout raises
+    HoldoutViolation unless allow_holdout=True (Phase 8 only)."""
+    end = assert_not_holdout(end, allow_holdout)
     need = {"ticker", "date", "liquid", "duplicate_of", "foreign_mixed", "quarantine", "ret_tr"}
     cols = None if columns is None else sorted(set(columns) | need)
     filters = []
     if start:
         filters.append(("date", ">=", pd.Timestamp(start)))
-    if end:
-        filters.append(("date", "<=", pd.Timestamp(end)))
+    filters.append(("date", "<=", end))
     b = pd.read_parquet(DERIVED / "bars.parquet", columns=cols, filters=filters or None)
     sec = securities().set_index("ticker")
     b["in_universe"] = (b.ticker.map(sec.cls).isin(UNIVERSE_CLASSES) & b.ticker.map(sec.currency).eq("CAD") & b.liquid
