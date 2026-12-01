@@ -344,3 +344,11 @@ Capacity: $10M similar, $100M only 37% invested. Long/short -3.2%/yr. Two simula
 and fixed before these numbers (leverage when ADV-capped sales left old positions; delisted
 holdings never paid out), each with a test shown to fail without the fix. Final model saved
 (trained 2017-01-03..2025-10-23, 117 trees). Next: Phase 8, C8-01 once. Stop for review.
+
+**Phase 8 outcome (2026-12-01): C8-01 FAILS both criteria** -> `reports/08_holdout.md`.
+Holdout IC +0.035 (t=1.12, needed >= 2); long-only -23.9% vs XIU +14.9% after costs (max DD
+-41% vs -8%). Frozen model sha256 35fdd2c5998cac08...; the refactored builders reproduced the
+in-sample panel and features exactly before the run. Post-mortem (after the verdict, changes
+nothing, `08_holdout_postmortem.md`): the top-30 picks were extreme momentum, high-vol names
+(median 12m +162%, vol 65%), mostly junior miners; deciles 2-9 ranked in order but the top
+decile crashed. Program verdict: `reports/FINAL.md`. The holdout is spent.

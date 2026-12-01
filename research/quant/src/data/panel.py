@@ -29,9 +29,10 @@ GRID_COLS = ["ret_tr", "open", "high", "low", "close", "split_adj_close", "split
 
 
 # ---- grid --------------------------------------------------------------------------------------
-def load_grid(start: str, end, tickers: List[str]) -> Dict[str, pd.DataFrame]:
-    """Wide frames (sessions x tickers) for the given tickers; quarantined returns are NaN."""
-    b = load_bars(start, end, columns=GRID_COLS, universe_only=False)
+def load_grid(start: str, end, tickers: List[str], allow_holdout: bool = False) -> Dict[str, pd.DataFrame]:
+    """Wide frames (sessions x tickers) for the given tickers; quarantined returns are NaN.
+    allow_holdout: Phase 8 only (passed through to load_bars' guard)."""
+    b = load_bars(start, end, columns=GRID_COLS, universe_only=False, allow_holdout=allow_holdout)
     b = b[b.ticker.isin(set(tickers))]
     cal = pd.read_parquet(DERIVED / "calendar.parquet").date
     cal = cal[(cal >= pd.Timestamp(start)) & (cal <= b.date.max())]
@@ -122,13 +123,14 @@ def xic_sectors() -> pd.DataFrame:
 
 
 # ---- build --------------------------------------------------------------------------------------
-def build() -> pd.DataFrame:
+def build_range(start: str, i0, i1, allow_holdout: bool = False) -> pd.DataFrame:
+    """Panel rows for universe ticker-days in [i0, i1], features from bars since `start`.
+    Labels only use data up to i1 (the grid ends there)."""
     c = config.cfg()
-    start, i0, i1 = c["dates"]["lookback_start"], config.date("insample_start"), config.date("insample_end")
     bench = c["benchmark"]
-    u = load_bars(str(i0.date()), i1, columns=["ticker", "date"])
+    u = load_bars(str(pd.Timestamp(i0).date()), i1, columns=["ticker", "date"], allow_holdout=allow_holdout)
     tickers = sorted(set(u.ticker)) + [bench]
-    w = load_grid(start, i1, tickers)
+    w = load_grid(start, i1, tickers, allow_holdout=allow_holdout)
     f = compute_features(w, bench)
     lab = compute_labels(w, c["horizons"], bench)
     keep = w["in_universe"].loc[i0:i1]
@@ -148,7 +150,13 @@ def build() -> pd.DataFrame:
     for b in reversed(buckets):
         panel.loc[panel.dollar_vol_60 >= b["min_dollar_volume"], "cost_bps"] = b["bps"]
     panel = panel.sort_values(["date", "ticker"]).reset_index(drop=True)
-    assert panel.date.max() <= i1 and panel.date.min() >= i0
+    assert panel.date.max() <= pd.Timestamp(i1) and panel.date.min() >= pd.Timestamp(i0)
+    return panel
+
+
+def build() -> pd.DataFrame:
+    c = config.cfg()
+    panel = build_range(c["dates"]["lookback_start"], config.date("insample_start"), config.date("insample_end"))
     panel.to_parquet(config.path("panel"), index=False)
     return panel
 

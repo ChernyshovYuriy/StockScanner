@@ -84,9 +84,11 @@ def forward_filter(model: GaussianHMM, X: np.ndarray) -> np.ndarray:
     return out
 
 
-def causal_regimes(Z: pd.DataFrame, first_fit: str, ks=(2, 3, 4), seeds=(1, 2, 3)) -> pd.DataFrame:
+def causal_regimes(Z: pd.DataFrame, first_fit: str, ks=(2, 3, 4), seeds=(1, 2, 3), only_from=None) -> pd.DataFrame:
     """Monthly expanding refits; for each day after the first fit: K, P(highest-vol state),
-    stressed flag. States are ordered by their mean of the vol feature."""
+    stressed flag. States are ordered by their mean of the vol feature. only_from: produce only
+    the months from this date on (earlier refits are skipped; each fit still uses all data up to
+    its month-end, so results are unchanged)."""
     vol_j = list(Z.columns).index(VOL_COL)
     month = Z.index.to_period("M")
     ends = pd.Series(Z.index, index=Z.index).groupby(month).max()
@@ -95,6 +97,8 @@ def causal_regimes(Z: pd.DataFrame, first_fit: str, ks=(2, 3, 4), seeds=(1, 2, 3
         end = ends[mo]
         if end < pd.Timestamp(first_fit):
             continue
+        if only_from is not None and ends[ends.index[i + 1]] < pd.Timestamp(only_from):
+            continue                                       # skip refits whose month precedes only_from
         train = Z.loc[:end].to_numpy()
         model, k, bics = fit_best(train, ks, seeds)
         nxt = Z.index[month == ends.index[i + 1]]
