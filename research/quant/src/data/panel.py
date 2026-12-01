@@ -73,6 +73,16 @@ def compute_features(w: Dict[str, pd.DataFrame], bench: str) -> Dict[str, pd.Dat
     alpha = (np.sqrt(2 * beta) - np.sqrt(beta)) / c - np.sqrt(gamma / c)
     f["cs_spread"] = (2 * (np.exp(alpha) - 1) / (1 + np.exp(alpha))).clip(lower=0)
     f["bench_ret"] = pd.DataFrame({t: ret[bench] for t in ret.columns}, index=ret.index)
+    # streaks: consecutive sessions ending at T with ret < 0 (down) / > 0 (up); a missing
+    # return breaks the streak and the streak on that day is NaN
+    for name, hit in (("down_streak", ret < 0), ("up_streak", ret > 0)):
+        h = hit.astype(int)
+        c = h.cumsum()
+        streak = c - c.where(h == 0).ffill().fillna(0)
+        f[name] = streak.where(ret.notna())
+    daily_vol = f["vol_20"] / np.sqrt(252)
+    f["ret_z"] = ret / daily_vol                        # T's return in units of its 20-day daily vol
+    f["gap_z"] = f["overnight_ret"] / daily_vol         # T's overnight gap, same units
     return f
 
 

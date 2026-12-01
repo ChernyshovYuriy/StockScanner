@@ -101,3 +101,12 @@ def test_volume_shock_without_baseline_is_nan_not_inf():
     w["volume"].iloc[T - 25:T, 0] = 0.0
     f = compute_features(w, BENCH)
     assert np.isnan(f["volume_shock"].iloc[T, 0]) and np.isfinite(f["volume_shock"].iloc[T, 1])
+
+
+def test_streaks_count_consecutive_moves_and_reset():
+    w = _grid()
+    w["ret_tr"].iloc[T - 3:T + 1, 0] = [0.01, -0.01, -0.02, -0.03]
+    w["ret_tr"].iloc[T + 1, 0] = np.nan
+    f = compute_features(w, BENCH)
+    assert f["down_streak"].iloc[T, 0] == 3 and f["up_streak"].iloc[T, 0] == 0
+    assert np.isnan(f["down_streak"].iloc[T + 1, 0])

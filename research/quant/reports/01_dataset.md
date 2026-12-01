@@ -79,6 +79,10 @@ Feature coverage and distribution:
 | copied_open   |     1      |  674378 |  0.072       |  0           | 0           | 1           |
 | cs_spread     |     0.9998 |  674274 |  0.007       |  0           | 0.0024      | 0.0497      |
 | bench_ret     |     1      |  674378 |  0.0005      | -0.0228      | 0.0009      | 0.02        |
+| down_streak   |     0.999  |  673731 |  0.9361      |  0           | 0           | 6           |
+| up_streak     |     0.999  |  673731 |  0.9964      |  0           | 0           | 6           |
+| ret_z         |     0.9808 |  661463 |  0.0251      | -2.5413      | 0           | 2.619       |
+| gap_z         |     0.9808 |  661463 |  0.022       | -1.4674      | 0.006       | 1.393       |
 
 
 Liquidity survival: median names per day in-sample at other floors (the research universe uses >= $2 and >= $1M):
@@ -113,7 +117,7 @@ Coverage of other fields: sector (BlackRock, point in time) 79.1% of rows; excha
 
 ## Verdict
 
-PASS: fwd_cc_1 coverage 99.75% (criterion >= 95%); test suite incl. look-ahead and holdout-guard tests: `27 passed in 0.92s` (a planted look-ahead leak and a one-day label shift were both caught when tried).
+PASS: fwd_cc_1 coverage 99.75% (criterion >= 95%); test suite incl. look-ahead and holdout-guard tests: `28 passed in 0.99s` (a planted look-ahead leak and a one-day label shift were both caught when tried).
 
 ## Registry delta
 

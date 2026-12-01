@@ -57,3 +57,69 @@ caught). Checking the panel found four more EODHD error types, fixed in the clea
 (../PLAN.md 2b, "Added during Phase 1"): price-scale flips/breaks, index levels and funds
 posing as stocks, duplicate companies with differently adjusted histories, non-CAD lines.
 Next: Phase 3 (Phase 2 skipped: no stored signals, user decision). Stop for review.
+
+## Phase 3: calendar and sequence patterns (2026-12-01)
+
+**Question.** Do calendar dates or short return sequences predict returns in the in-sample
+Canadian universe (2017-01-03..2025-11-28), strongly enough to survive multiple testing,
+stability checks and costs?
+
+**Data.** Phase 1 panel only (in-sample; the holdout guard stays on). Phase 2 is skipped, so
+the brief's "interactions with my signals" has nothing to interact with; not tested.
+
+**Two families, two timings.**
+1. *Market-level calendar* (is the market up more on certain days?). The calendar is known in
+   advance, so a position bought at the close of D-1 earns day D's close-to-close return.
+   Outcome: day D's equal-weighted universe total return (primary); XIU's return of D is
+   reported alongside, not counted as a separate test. Also split into overnight
+   (close D-1 -> open D) and intraday (open D -> close D) parts.
+   Test: OLS of the daily return on the effect dummy, Newey-West t (5 lags), 95% CI.
+2. *Stock-level sequences* (does a stock's own recent pattern predict its next move vs the
+   universe?). Pattern known at the close of T; trades at T+1 (brief section 6).
+   Outcomes: `fwd_cc_1` (close T+1 -> close T+2, primary) and `fwd_oc_1` (open T+1 -> close
+   T+1, rows whose T+1 open equals the prior close excluded); each counted as its own test.
+   Test: daily mean of (pattern stocks' outcome minus the universe's mean outcome), on days
+   with >= 5 pattern stocks; Newey-West t (5 lags) on that daily series, 95% CI.
+
+**Candidates (registered in registry/candidates.csv before any is computed): 43.**
+- C3-01..05 day of week: Mon, Tue, Wed, Thu, Fri, each vs the other days.
+- C3-06 turn of month: last session of a month + first 3 sessions of the next.
+- C3-07..18 month of year: Jan..Dec, each vs the other months (9 years: low power, stated).
+- C3-19 pre-holiday session; C3-20 post-holiday session (TSX holiday calendar).
+- C3-21 overnight part of the market's return differs from its intraday part (mean of
+  overnight minus intraday, daily, equal-weighted).
+- C3-22, C3-23 market sequences: equal-weighted universe down (up) 3 sessions in a row ->
+  its next-day return (entered at the next close: close T+1 -> T+2).
+- Stock sequences, each with both outcomes (2 tests each): C3-24/25 3 down days,
+  C3-26/27 3 up days, C3-28/29 5 down days, C3-30/31 5 up days, C3-32/33 big down day
+  (return below -2 x its 20-day daily vol), C3-34/35 big up day (above +2 x),
+  C3-36/37 gap down at the open of T (overnight return below -2 x daily vol),
+  C3-38/39 gap up, C3-40/41 down day on heavy volume (return < 0 and volume shock >= 2),
+  C3-42/43 up day on heavy volume.
+
+**Promotion (all required, brief section 5).**
+- Benjamini-Hochberg FDR q = 0.10 across the whole registry (cumulative count).
+- |t| >= 3.0 (Harvey-Liu-Zhu bar).
+- Same sign in >= 6 of 9 years and in both halves (2017-01..2021-05, 2021-06..2025-11).
+- Survives the liquid sub-universe (median dollar volume >= $5M): same sign, |t| >= 2.
+- Survives costs: market-level effects net of a 15 bps round trip per entry into XIU
+  (consecutive effect days count as one holding); stock sequences net of each row's
+  configured round-trip cost (bucket 15/30/75 bps) for a one-day hold.
+
+**Kill.** A candidate failing any criterion is rejected; if none passes, the phase verdict is
+"no calendar or sequence effect survives", which is a valid outcome. Nothing is tuned after
+seeing results: the thresholds above (3 and 5 days, 2x vol, volume shock 2) are fixed now.
+
+**Output.** `reports/03_calendar.md` (+ figures in reports/figs/), registry rows for all 43.
+
+*Amendment after the first run (2026-12-01, recorded before running it):* C3-44 POST HOC, "XIU
+overnight minus intraday", added because C3-21 (EW basket) passed the statistics but failed the
+15 bps cost bar, and XIU may be a cheaper vehicle. Same rules, counted in the BH denominator,
+labelled post hoc; whatever it shows is a HYPOTHESIS for the holdout, not a finding.
+
+**Outcome (2026-12-01): 0 of 44 promoted** -> `reports/03_calendar.md`. Only C3-21 (EW overnight
+minus intraday, +8.8 bps/day, t=3.55, BH p=0.017, stable) passed the statistics; it fails the
+15 bps cost bar (and per-stock costs are ~45 bps). Post hoc C3-44 (XIU): +3.6 bps/day, t=2.1,
+not significant, below any realistic cost. Every day-of-week, month, holiday, market-streak
+and stock-sequence pattern has |t| < 2.6. Verdict: no calendar or sequence effect survives.
+Registry: 44 tested (cumulative 44). Next: Phase 4 (cross-sectional stat-arb). Stop for review.
