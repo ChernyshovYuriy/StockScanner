@@ -295,3 +295,52 @@ Not significant after BH (p_bh >= 0.129). Diagnostics: portfolio code verified (
 random 0 bps/day); the models lean on low volatility, which ranks well (IC 0.028) but pays
 little (0.8 bps/day). 12-1 momentum alone (IC 0.023, 7.5 bps/day gross) was not a registered
 candidate: HYPOTHESIS only. Registry cumulative 128. Next: Phase 7. Stop for review.
+
+## Phase 7: unified model and portfolio simulation (2026-12-01)
+
+**Decision (user, 2026-12-01).** No candidate was promoted in Phases 3-6. The user chose to
+pre-register ONE hypothesis and spend the holdout on it. Chosen (by Claude, stated reason):
+the Phase 6 LightGBM model with the 20-session target (C6-09): it came out of the full
+registered pipeline, it is the brief's "one unified model" (it already combines all features,
+12-1 momentum included), and it was the best after costs. 12-1 momentum alone is NOT chosen:
+it was seen in a diagnostic after the results.
+
+**Forecast.** C6-09 exactly (features, target, fixed parameters, early stopping). Phase 7
+uses its walk-forward out-of-sample predictions 2019-01..2025-11 (regenerated with the Phase 6
+code; must reproduce C6-09's mean IC). For Phase 8 one final model is trained on all in-sample
+data (purged before the holdout) and never retrained.
+
+**Portfolio construction (fixed now).**
+- Long-only (realistic): 4 tranches, each rebalanced every 20 sessions (offsets 0/5/10/15);
+  a tranche holds the 30 highest predictions of its rebalance day T, equal weight, bought at
+  the close of T+1 (returns from T+2). Position limits: <= 5% of the tranche; <= 2% of the
+  name's 60-day median dollar volume per trade (excess stays in cash). Holdings drift with
+  their returns between rebalances.
+- Long/short (research only, no borrow cost): long top 30, short bottom 30, same rules.
+- Costs: bucket round trip (15/30/75 bps) per trade, plus slippage 5 bps per 1% of ADV traded.
+- Capital: $1M (main), capacity checked at $10M and $100M.
+- Benchmarks: XIU (total return) and the equal-weighted universe.
+
+**Metrics.** Annualized return and vol, Sharpe with a 95% CI (Lo 2002), max drawdown,
+turnover, capacity, excess return vs XIU with Newey-West t, deflated Sharpe ratio (Bailey &
+Lopez de Prado) with N = 128 trials and the variance of Sharpe ratios across the registry's
+persisted daily net series. No parameter here is changed after seeing results.
+
+## Phase 8: the one-shot holdout (pre-registered 2026-12-01, before Phase 7 results)
+
+**C8-01.** The Phase 7 long-only portfolio, driven by the final model, run once on
+2025-12-01..2026-11-30 (labels inside the holdout only; nothing re-fitted, nothing tuned).
+**Success requires both:** (1) holdout mean daily rank IC of the prediction with fwd_cc_20 > 0
+with Newey-West t >= 2.0 (25 lags); (2) the long-only portfolio beats XIU after all costs over
+the holdout (total return). Anything else = failure, reported as is. The deflated Sharpe ratio
+is reported but not a criterion (12 months is too short for it to be decisive).
+
+**Phase 7 outcome (2026-12-01)** -> `reports/07_portfolio.md`. C6-09 predictions regenerated
+exactly (IC 0.01762). Long-only $1M after costs, 2019-2025 (walk-forward, inside the
+in-sample period, so optimistic): 12.8%/yr, vol 24.4%, Sharpe 0.62 [-0.13, 1.36], max DD -51%,
+turnover 17x/yr, costs 4.6%/yr; XIU 15.2%/yr, Sharpe 0.93, max DD -36%. Excess vs XIU -0.18
+bps/day (t=-0.07). Deflated Sharpe 0.00 (pre-registered variance; null version 0.16).
+Capacity: $10M similar, $100M only 37% invested. Long/short -3.2%/yr. Two simulator bugs found
+and fixed before these numbers (leverage when ADV-capped sales left old positions; delisted
+holdings never paid out), each with a test shown to fail without the fix. Final model saved
+(trained 2017-01-03..2025-10-23, 117 trees). Next: Phase 8, C8-01 once. Stop for review.
