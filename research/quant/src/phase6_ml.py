@@ -6,6 +6,7 @@ Usage: python -m research.quant.src.phase6_ml   -> reports/06_ml.md, figs, regis
 """
 from __future__ import annotations
 
+import os
 from typing import Dict, List
 
 import lightgbm as lgb
@@ -27,7 +28,7 @@ PHASE = "6"
 HORIZONS = {1: 5, 5: 10, 20: 25}          # h -> Newey-West lags
 FIRST_TEST = "2019-01-01"
 HALF_SPLIT = pd.Timestamp("2022-06-01")
-LIQUID_DV = 5_000_000
+LIQUID_DV = float(config.mkt()["liquid_sub_dv"])
 Q_FDR, T_MIN, YEARS_MIN, T_LIQ = 0.10, 3.0, 5, 2.0
 LGB_PARAMS = dict(objective="regression", num_leaves=31, learning_rate=0.03, min_child_samples=2000,
                   feature_fraction=0.8, bagging_fraction=0.8, bagging_freq=1, lambda_l2=10.0, seed=20261201,
@@ -44,6 +45,12 @@ for mname, mtext in MODELS:
                           parameters=f"model={mname}; target=demeaned fwd_cc_{h}; 14 semiannual folds 2019-2025; embargo=5"))
         _i += 1
 assert len(CANDS) == 9
+# QUANT_ONLY=id,id,...: test only these pre-registered candidates (the US replication's subset)
+ONLY = {x for x in os.environ.get("QUANT_ONLY", "").split(",") if x}
+if ONLY:
+    CANDS = [c for c in CANDS if c["id"] in ONLY]
+MODELS_RUN = [m for m in MODELS if any(c["model"] == m[0] for c in CANDS)]
+HORIZONS_RUN = {h: l for h, l in HORIZONS.items() if any(c["h"] == h for c in CANDS)}
 
 
 def daily_feature_ic_signs(tr: pd.DataFrame, y: str) -> pd.Series:
@@ -96,15 +103,15 @@ def main() -> None:
     preds: Dict[str, pd.DataFrame] = {}
     importance: Dict[str, List[Dict[str, float]]] = {"ridge": [], "lgbm": []}
     lin_signs = []
-    for h in HORIZONS:
+    for h in HORIZONS_RUN:
         y_raw = f"fwd_cc_{h}"
         d = df[df[y_raw].notna()].copy()
         d["y"] = d[y_raw] - d.groupby("date")[y_raw].transform("mean")
         fl = folds(pd.DatetimeIndex(d.date.unique()), h, FIRST_TEST)
-        out = {m: [] for m, _ in MODELS}
+        out = {m: [] for m, _ in MODELS_RUN}
         for k, (train_d, test_d) in enumerate(fl):
             tr, te = d[d.date.isin(train_d)], d[d.date.isin(test_d)]
-            for mname, _ in MODELS:
+            for mname, _ in MODELS_RUN:
                 p, m = fit_predict(mname, tr, te, h)
                 out[mname].append(te[["date", "ticker", y_raw, "cost_bps", "dollar_vol_60"]].assign(pred=p))
                 if mname == "lincomb" and h == 5:
@@ -113,7 +120,7 @@ def main() -> None:
                     base = daily_ic(out[mname][-1], "pred", y_raw).mean()
                     importance[mname].append(perm_importance(mname, m, te.assign(pred=p), base, seed=k))
             print(f"h={h} fold {k + 1}/{len(fl)} done", flush=True)
-        for mname, _ in MODELS:
+        for mname, _ in MODELS_RUN:
             preds[f"{mname}_{h}"] = pd.concat(out[mname], ignore_index=True)
 
     results = {}
@@ -169,7 +176,7 @@ def main() -> None:
                          ls_gross=res["ls_gross"] * 1e4, ls_net=res["ls_net"] * 1e4, lo_gross=res["lo_gross"] * 1e4,
                          lo_net=res["lo_net"] * 1e4, turnover=res["turnover"], verdict=v, why="; ".join(fails)))
     tab = pd.DataFrame(rows).set_index("id")
-    imp = {m: pd.DataFrame(v).mean().sort_values(ascending=False) for m, v in importance.items()}
+    imp = {m: pd.DataFrame(v).mean().sort_values(ascending=False) for m, v in importance.items() if v}
     signs = pd.DataFrame(lin_signs)
     write_report(tab, results, imp, signs, len(allp))
 
@@ -191,8 +198,8 @@ def write_report(tab, results, imp, signs, n_registry) -> None:
     ax.axhline(0, color="black", lw=0.8); ax.set_ylabel("cumulative net L/S return, % (sum of daily)")
     ax.set_title("Decile long-short after costs, out of sample"); ax.legend(fontsize=7, ncol=3)
     fig.tight_layout(); fig.savefig(figs / "06_ml_net.png", dpi=120); plt.close(fig)
-    fig, axes = plt.subplots(1, 2, figsize=(13, 5))
-    for ax, (m, s) in zip(axes, imp.items()):
+    fig, axes = plt.subplots(1, max(len(imp), 1), figsize=(6.5 * max(len(imp), 1), 5), squeeze=False)
+    for ax, (m, s) in zip(axes[0], imp.items()):
         s.iloc[::-1].plot.barh(ax=ax, color="#4C72B0")
         ax.set_title(f"{m}: permutation importance (h=5, OOS folds)"); ax.set_xlabel("drop in mean daily IC")
     fig.tight_layout(); fig.savefig(figs / "06_ml_importance.png", dpi=120); plt.close(fig)
@@ -228,17 +235,19 @@ def write_report(tab, results, imp, signs, n_registry) -> None:
     W("bps per session; `lo_*` = top decile minus the universe.\n")
     W(show.to_markdown() + "\n")
     W("![ic](figs/06_ml_ic.png)\n\n![net](figs/06_ml_net.png)\n")
-    best_ml = tab[tab.model != "lincomb"].ls_net.max()
-    best_lin = tab[tab.model == "lincomb"].ls_net.max()
-    W(f"**ML vs the linear combination, after costs:** best ML long-short {best_ml:.1f} bps/day vs best linear "
-      f"combination {best_lin:.1f} bps/day.\n")
+    if (tab.model == "lincomb").any():
+        best_ml = tab[tab.model != "lincomb"].ls_net.max()
+        best_lin = tab[tab.model == "lincomb"].ls_net.max()
+        W(f"**ML vs the linear combination, after costs:** best ML long-short {best_ml:.1f} bps/day vs best linear "
+          f"combination {best_lin:.1f} bps/day.\n")
     W("Diagnostics (portfolio-code check, why IC and spreads disagree): `reports/06_ml_checks.md` "
       "(`python -m research.quant.src.phase6_checks`).\n")
     W("### Permutation importance (h = 5, out-of-sample folds)\n")
     W("![imp](figs/06_ml_importance.png)\n")
     W(pd.DataFrame(imp).round(5).to_markdown() + "\n")
-    W("### Signs the linear combination learned (h = 5), share of folds with +1\n")
-    W(((signs > 0).mean()).round(2).to_frame("share_positive").to_markdown() + "\n")
+    if len(signs):
+        W("### Signs the linear combination learned (h = 5), share of folds with +1\n")
+        W(((signs > 0).mean()).round(2).to_frame("share_positive").to_markdown() + "\n")
     W("### Why each candidate failed\n")
     W(tab[tab.verdict != "promoted"][["why"]].to_markdown() + "\n")
     W("## What this does NOT show\n")

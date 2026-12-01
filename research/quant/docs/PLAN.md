@@ -352,3 +352,36 @@ in-sample panel and features exactly before the run. Post-mortem (after the verd
 nothing, `08_holdout_postmortem.md`): the top-30 picks were extreme momentum, high-vol names
 (median 12m +162%, vol 65%), mostly junior miners; deciles 2-9 ranked in order but the top
 decile crashed. Program verdict: `reports/FINAL.md`. The holdout is spent.
+
+## US replication (pre-registered 2026-12-01, before any US data is downloaded)
+
+**Question.** Do the effects that were real in Canada but too small for Canadian costs pay in
+US stocks, where trading costs are far lower and the universe ~10x larger? The US data has
+never been used in this program, so this is an out-of-sample test of fixed hypotheses.
+
+**Data.** EODHD US, prices from 2007 (2008 on usable), common stocks on NYSE, NASDAQ, NYSE
+American (incl. "NYSE MKT"/"AMEX"), Cboe BZX ("BATS"), NYSE Arca, active AND delisted; plus
+SPY, IWM, QQQ and the 11 sector SPDRs. Same raw store + clean layer + gate as Canada, adapted
+only where markets differ: NYSE holiday calendar (incl. Juneteenth from 2022 and special
+closures: 2012-10-29/30, 2018-12-05, 2025-01-09); independent checks against the earlier
+Yahoo US cache (survivors) instead of BlackRock XIC.
+
+**Fixed US substitutes (no other change to any hypothesis).**
+- Benchmark XIU -> SPY. Sector ETFs -> the 11 sector SPDRs (nearest by trailing correlation).
+- Universe: price >= $5 and 60-day median dollar volume >= $10M (US liquid floor), common
+  stocks, USD. Liquid sub-universe check: >= $50M/day.
+- Costs (round trip by 60-day median dollar volume): >= $500M 4 bps; $100-500M 6 bps;
+  $25-100M 12 bps; $10-25M 25 bps; slippage 5 bps per 1% of ADV. Assumes a USD account
+  (no currency conversion); a CAD account at a retail broker adds FX costs not modelled.
+- Periods: US in-sample 2017-01-03..2025-11-28 (same as Canada); US holdout
+  2025-12-01..2026-11-30, locked, one shot for anything promoted.
+
+**Candidates (31), exact Canadian definitions:** U-01 = C3-21 (overnight minus intraday);
+U-02..U-25 = C4-01..24 (residual reversal, 4 models x 2 lookbacks x 3 outcomes);
+U-26/27 = C4-25/26 (pairs); U-28 = C5-41 (stressed-minus-calm of the 5-day market+sector
+reversal, HMM on SPY features); U-29..31 = C6-07..09 (LightGBM walk-forward, h = 1/5/20).
+
+**Promotion.** Same as Canada (|t| >= 3, years and halves, liquid sub-universe, positive after
+costs) with Benjamini-Hochberg q = 0.10 over the 31 US tests (a fresh data set; the Canadian
+registry's count is reported alongside). Anything promoted gets one shot on the US holdout with
+the Phase 8 style rule written before it is run.

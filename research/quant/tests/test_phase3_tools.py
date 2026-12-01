@@ -50,3 +50,14 @@ def test_registry_refuses_unregistered_and_keeps_existing(tmp_path, monkeypatch)
     assert len(df) == 1 and df.description.iloc[0] == "a" and df.result.iloc[0] == "registered"
     with pytest.raises(KeyError):
         registry.record("NOPE", t_stat=1)
+
+
+def test_nyse_calendar_known_dates():
+    from research.quant.src.data.calendars import nyse_sessions
+    s = set(nyse_sessions("2021-01-01", "2025-12-31").date)
+    import datetime as dt
+    closed = ["2021-01-01", "2021-01-18", "2021-04-02", "2021-05-31", "2021-07-05", "2021-11-25", "2021-12-24",
+              "2022-06-20", "2022-12-26", "2023-06-19", "2025-01-09", "2025-04-18", "2025-07-04"]
+    open_ = ["2021-12-31", "2022-11-25", "2024-12-24", "2023-07-03"]
+    assert not any(dt.date.fromisoformat(d) in s for d in closed)
+    assert all(dt.date.fromisoformat(d) in s for d in open_)

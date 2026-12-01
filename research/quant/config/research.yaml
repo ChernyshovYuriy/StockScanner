@@ -29,3 +29,50 @@ costs_round_trip_bps:              # by 60-day median dollar volume (brief secti
 slippage_bps_per_pct_adv: 5        # extra cost per 1% of ADV traded
 
 seed: 20261201
+
+# Market selection: Canada by default; set the environment variable QUANT_MARKET=us for the US
+# replication. A market's `overrides` replace the matching keys above; `settings` are
+# market-specific values the code reads via config.mkt().
+market: ca
+markets:
+  ca:
+    settings:
+      raw_db: research/quant/data/eodhd_canada.duckdb
+      yahoo_check_db: cache/vcp_prices.db
+      yahoo_check_adjusted: true        # vcp_prices.db closes are total-return adjusted
+      xic_dir: cache/xic_holdings       # BlackRock XIC files: independent prices, sectors, anchoring
+      calendar: tsx
+      max_price: 10000.0                # 2x the highest TSX member price ever (CSU 2025)
+      exchange_rank: {TO: 0, V: 1, CN: 2, NEO: 3}
+      sector_etfs: [XEG.TO, XFN.TO, XGD.TO, XMA.TO, XRE.TO, XIT.TO, XUT.TO, XST.TO, ZIN.TO, PPLN.TO, ZJG.TO]
+      liquid_sub_dv: 5000000            # Phases 3-6 liquid sub-universe check
+      bench_cost_bps: 15                # round trip for market-level timing in the benchmark ETF
+  us:
+    settings:
+      raw_db: research/quant/data/eodhd_us.duckdb
+      yahoo_check_db: cache/us_prices.db
+      yahoo_check_adjusted: false       # us_prices.db closes: split-adjusted, not dividend-adjusted
+      xic_dir: null
+      calendar: nyse
+      max_price: 1000000.0              # BRK-A trades ~$700k
+      exchange_rank: {US: 0}
+      sector_etfs: [XLB.US, XLC.US, XLE.US, XLF.US, XLI.US, XLK.US, XLP.US, XLRE.US, XLU.US, XLV.US, XLY.US]
+      liquid_sub_dv: 50000000
+      bench_cost_bps: 2
+    overrides:
+      paths:
+        derived: research/quant/data/derived_us
+        panel: research/quant/data/derived_us/panel_insample.parquet
+        registry: research/quant/registry/candidates_us.csv
+        reports: research/quant/reports/us
+      universe:
+        min_price: 5.0
+        min_median_dollar_volume: 10000000
+        classes: [common, trust_unit]
+        currency: USD
+      benchmark: SPY.US
+      costs_round_trip_bps:
+        - {min_dollar_volume: 500000000, bps: 4}
+        - {min_dollar_volume: 100000000, bps: 6}
+        - {min_dollar_volume: 25000000, bps: 12}
+        - {min_dollar_volume: 10000000, bps: 25}

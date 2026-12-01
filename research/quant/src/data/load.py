@@ -21,10 +21,11 @@ from typing import Iterable, Optional
 
 import pandas as pd
 
+from research.quant.src import config
 from research.quant.src.config import assert_not_holdout
 
 ROOT = Path(__file__).resolve().parents[4]
-DERIVED = ROOT / "research" / "quant" / "data" / "derived"
+DERIVED = config.path("derived")
 UNIVERSE_CLASSES = ("common", "trust_unit")
 
 
@@ -48,7 +49,7 @@ def load_bars(start: Optional[str] = None, end: Optional[str] = None,
     filters.append(("date", "<=", end))
     b = pd.read_parquet(DERIVED / "bars.parquet", columns=cols, filters=filters or None)
     sec = securities().set_index("ticker")
-    b["in_universe"] = (b.ticker.map(sec.cls).isin(UNIVERSE_CLASSES) & b.ticker.map(sec.currency).eq("CAD") & b.liquid
+    b["in_universe"] = (b.ticker.map(sec.cls).isin(UNIVERSE_CLASSES) & b.ticker.map(sec.currency).eq(config.cfg()["universe"]["currency"]) & b.liquid
                         & b.duplicate_of.isna() & ~b.foreign_mixed)
     if not keep_quarantined:
         b.loc[b.quarantine, "ret_tr"] = float("nan")

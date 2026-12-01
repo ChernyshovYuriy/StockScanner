@@ -41,6 +41,16 @@ ROOT = Path(__file__).resolve().parents[4]
 DB_PATH = ROOT / "research" / "quant" / "data" / "eodhd_canada.duckdb"
 BASE = "https://eodhd.com/api"
 EXCHANGES = ("TO", "V", "CN", "NEO")
+US_VENUES = ("NYSE", "NASDAQ", "NYSE MKT", "AMEX", "BATS", "NYSE ARCA")
+US_ETFS = ("SPY", "IWM", "QQQ", "XLB", "XLC", "XLE", "XLF", "XLI", "XLK", "XLP", "XLRE", "XLU", "XLV", "XLY")
+MARKETS = {
+    # Canada: the original behaviour (all four exchanges, full history)
+    "ca": dict(db=DB_PATH, exchanges=EXCHANGES, venue_from_row=False, eod_from=None),
+    # US: one EODHD exchange code; rows keep their real venue; major-venue common stocks plus the
+    # benchmark/sector ETFs; prices from 2007 (the replication needs 2008 on)
+    "us": dict(db=ROOT / "research" / "quant" / "data" / "eodhd_us.duckdb", exchanges=("US",), venue_from_row=True,
+               eod_from="2007-01-01"),
+}
 # EODHD types exchange-listed income funds/trusts (BYD-UN, ENF) as FUND too, so FUND is kept;
 # only mutual-fund codes (0P...) are skipped. Everything is classified later, since EODHD's
 # "Common Stock" lists also hold preferreds and rights.
@@ -127,20 +137,29 @@ def _now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def fetch_lists(con, client: Client) -> None:
-    for ex in EXCHANGES:
+def fetch_lists(con, client: Client, market: dict = MARKETS["ca"]) -> None:
+    for ex in market["exchanges"]:
         for delisted in (False, True):
             rows = client.get(f"exchange-symbol-list/{ex}", **({"delisted": 1} if delisted else {}))
             at = _now()
-            recs = [(f"{r['Code']}.{ex}", r["Code"], ex, r.get("Name"), r.get("Type"), r.get("Isin"),
+            venue = (lambda r: r.get("Exchange") or ex) if market["venue_from_row"] else (lambda r: ex)
+            recs = [(f"{r['Code']}.{ex}", r["Code"], venue(r), r.get("Name"), r.get("Type"), r.get("Isin"),
                      r.get("Currency"), r.get("Country"), delisted, at) for r in rows or []]
-            con.execute("DELETE FROM symbols WHERE exchange = ? AND delisted = ?", [ex, delisted])
+            if market["venue_from_row"]:
+                con.execute("DELETE FROM symbols WHERE delisted = ?", [delisted])
+            else:
+                con.execute("DELETE FROM symbols WHERE exchange = ? AND delisted = ?", [ex, delisted])
             if recs:
                 con.executemany("INSERT OR REPLACE INTO symbols VALUES (?,?,?,?,?,?,?,?,?,?)", recs)
             print(f"{ex} delisted={delisted}: {len(recs)} symbols", flush=True)
 
 
-def _targets(con) -> List[str]:
+def _targets(con, market: dict = MARKETS["ca"]) -> List[str]:
+    if market["venue_from_row"]:      # US: major-venue common stocks + the listed ETFs
+        q = f"""SELECT DISTINCT ticker FROM symbols
+                WHERE (exchange IN ({','.join('?' * len(US_VENUES))}) AND type = 'Common Stock')
+                   OR code IN ({','.join('?' * len(US_ETFS))}) ORDER BY ticker"""
+        return [r[0] for r in con.execute(q, list(US_VENUES) + list(US_ETFS)).fetchall()]
     q = "SELECT DISTINCT ticker FROM symbols WHERE NOT starts_with(code, ?) ORDER BY ticker"
     return [r[0] for r in con.execute(q, [SKIP_CODE_PREFIX]).fetchall()]
 
@@ -175,10 +194,10 @@ def _store(con, ticker: str, endpoint: str, data) -> int:
     return len(df)
 
 
-def fetch_all(con, client: Client, limit: Optional[int] = None) -> None:
+def fetch_all(con, client: Client, limit: Optional[int] = None, market: dict = MARKETS["ca"]) -> None:
     done = {(t, e) for t, e in con.execute(
         "SELECT ticker, endpoint FROM fetch_log WHERE status IN ('ok', 'empty')").fetchall()}
-    todo = [(t, e) for t in _targets(con) for e in ENDPOINTS if (t, e) not in done]
+    todo = [(t, e) for t in _targets(con, market) for e in ENDPOINTS if (t, e) not in done]
     if limit:
         todo = todo[:limit]
     print(f"{len(todo)} requests to make ({len(done)} already done)", flush=True)
@@ -186,7 +205,8 @@ def fetch_all(con, client: Client, limit: Optional[int] = None) -> None:
 
     def _fetch(item):
         try:
-            return item, client.get(f"{item[1]}/{item[0]}"), None
+            extra = {"from": market["eod_from"]} if item[1] == "eod" and market["eod_from"] else {}
+            return item, client.get(f"{item[1]}/{item[0]}", **extra), None
         except Exception as exc:  # returned, not raised, so the writer decides what to do
             return item, None, exc
 
@@ -234,13 +254,15 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["lists", "fetch", "status"])
     ap.add_argument("--limit", type=int, help="fetch: at most this many requests (for a trial run)")
+    ap.add_argument("--market", choices=sorted(MARKETS), default="ca")
     a = ap.parse_args(argv)
-    con = connect()
+    market = MARKETS[a.market]
+    con = connect(market["db"])
     try:
         if a.cmd == "lists":
-            fetch_lists(con, Client())
+            fetch_lists(con, Client(), market)
         elif a.cmd == "fetch":
-            fetch_all(con, Client(), a.limit)
+            fetch_all(con, Client(), a.limit, market)
         status(con) if a.cmd == "status" else None
     except Blocked as exc:
         print(f"STOPPED: {exc}", file=sys.stderr)

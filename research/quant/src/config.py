@@ -1,6 +1,8 @@
 """Research settings from config/research.yaml, and the holdout guard."""
 from __future__ import annotations
 
+import copy
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -15,9 +17,28 @@ class HoldoutViolation(RuntimeError):
     """Something asked for data inside the locked holdout outside Phase 8."""
 
 
-@lru_cache(maxsize=1)
+def market() -> str:
+    """Active market: env QUANT_MARKET, else the yaml default ('ca')."""
+    return os.environ.get("QUANT_MARKET") or yaml.safe_load(CONFIG_PATH.read_text()).get("market", "ca")
+
+
+@lru_cache(maxsize=4)
+def _cfg(mkt: str) -> dict:
+    raw = yaml.safe_load(CONFIG_PATH.read_text())
+    out = copy.deepcopy(raw)
+    for k, v in (raw.get("markets", {}).get(mkt, {}).get("overrides") or {}).items():
+        out[k] = {**out[k], **v} if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    out["active_market"] = mkt
+    return out
+
+
 def cfg() -> dict:
-    return yaml.safe_load(CONFIG_PATH.read_text())
+    return _cfg(market())
+
+
+def mkt() -> dict:
+    """Market-specific settings (raw DB, calendar, ETFs, checks)."""
+    return cfg()["markets"][market()]["settings"]
 
 
 def path(key: str) -> Path:

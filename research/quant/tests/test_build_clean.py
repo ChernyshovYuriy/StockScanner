@@ -132,3 +132,17 @@ def test_extreme_jump_quarantined_even_with_volume():
     r, v, s = _ret_vol([3.6] * 22 + [0.005, 0.0055, 0.006], [600_000] * 22 + [50_627_785, 1.7e6, 6e5])  # RNX.TO
     q, bad, brk = scale_checks(r, v, s)
     assert q[22] and brk[22]
+
+
+def test_mark_duplicates_is_order_independent_and_uses_a_canonical_with_a_bar():
+    from research.quant.src.data.build_clean import mark_duplicates
+    d = pd.bdate_range("2020-03-02", periods=3)
+    bars = pd.DataFrame({"ticker": ["X"] * 3 + ["A"] * 2 + ["B"] * 3,
+                         "date": list(d) + list(d[:2]) + list(d), "ret_tr": [0.01] * 8})
+    dup = pd.DataFrame({"dropped": ["X", "X"], "canonical": ["B", "A"],
+                        "ym": [pd.Period("2020-03", "M")] * 2})
+    h1 = mark_duplicates(bars, dup)
+    h2 = mark_duplicates(bars, dup.iloc[::-1].reset_index(drop=True))
+    assert h1.equals(h2)
+    got = dict(zip(bars.loc[h1["index"], "date"], h1.canonical))
+    assert got[d[0]] == "A" and got[d[2]] == "B"       # A has no bar on day 3 -> B

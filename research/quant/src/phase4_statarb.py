@@ -24,8 +24,8 @@ from research.quant.src.signals.residuals import (market_residual, nearest_etf, 
                                                   sector_factor, two_factor_residual)
 
 PHASE = "4"
-ETFS = ["XEG.TO", "XFN.TO", "XGD.TO", "XMA.TO", "XRE.TO", "XIT.TO", "XUT.TO", "XST.TO", "ZIN.TO", "PPLN.TO", "ZJG.TO"]
-LIQUID_DV = 5_000_000
+ETFS = list(config.mkt()["sector_etfs"])
+LIQUID_DV = float(config.mkt()["liquid_sub_dv"])
 Q_FDR, T_MIN, YEARS_MIN, T_LIQ = 0.10, 3.0, 6, 2.0
 HALF_SPLIT = pd.Timestamp("2021-06-01")
 MODELS = [("M0", "raw return"), ("M1", "market residual"), ("M2", "market+sector residual"), ("M3", "PCA-5 residual")]

@@ -25,13 +25,17 @@ import duckdb
 import numpy as np
 import pandas as pd
 
-from research.quant.src.data.audit_raw import split_ratio, tsx_sessions
+from research.quant.src import config
+from research.quant.src.data.audit_raw import split_ratio
+from research.quant.src.data.calendars import sessions as market_sessions
 
 ROOT = Path(__file__).resolve().parents[4]
-DB_PATH = ROOT / "research" / "quant" / "data" / "eodhd_canada.duckdb"
-OUT = ROOT / "research" / "quant" / "data" / "derived"
-XIC_DIR = ROOT / "cache" / "xic_holdings"
-YAHOO_DB = ROOT / "cache" / "vcp_prices.db"   # independent check only (Yahoo, adjusted, 2018-01..2026-11-20)
+# market-specific paths and limits come from config (QUANT_MARKET; Canada by default)
+DB_PATH = ROOT / config.mkt()["raw_db"]
+OUT = config.path("derived")
+XIC_DIR = ROOT / config.mkt()["xic_dir"] if config.mkt()["xic_dir"] else None   # BlackRock files (Canada only)
+YAHOO_DB = ROOT / config.mkt()["yahoo_check_db"]   # independent check only
+YAHOO_ADJUSTED = bool(config.mkt()["yahoo_check_adjusted"])
 
 DIV_FREE_PCT = 0.03          # dividends below this share of the prior close are accepted as is
 DIV_MIN_DROP_SHARE = 0.30    # a larger one needs the price to fall by >= 30% of the amount
@@ -44,10 +48,11 @@ FLIP_WINDOW = 10            # ...reversed within 10 sessions...
 FLIP_BACK = 1.5             # ...to within 1.5x of the starting level
 BREAK_JUMP = 5.0            # unexplained level break: >= 5x without volume confirmation
 EXTREME_JUMP = 20.0         # >= 20x (-95% / +1900%) in a day with no split: never a real move
-MAX_PRICE = 10_000.0        # no TSX member ever traded above ~$5,000 (CSU 2025): higher = bad level
+MAX_PRICE = float(config.mkt()["max_price"])   # CA: 2x the highest TSX member price; US: BRK-A
 SMALL_TOL = 0.02             # small split: raw-vs-adjusted log-return gap must match within this
 MOVE_CHECK = 0.20            # liquid bars with |total return| above this are verified
-LIQ_PRICE, LIQ_DOLLAR_VOL = 2.0, 1_000_000   # "liquid" for the move check (prior close, 60d median)
+LIQ_PRICE = float(config.cfg()["universe"]["min_price"])                   # "liquid" (prior close,
+LIQ_DOLLAR_VOL = float(config.cfg()["universe"]["min_median_dollar_volume"])  # 60d median $ volume)
 DISPUTE_TOL = 0.005         # daily return disagreement that needs a third source
 MONTH_TOL = 0.01            # month total return vs BlackRock's, to confirm ours
 LEVEL_MIN_GAP = 0.02        # BlackRock level anchor: only gaps above 2%...
@@ -57,7 +62,7 @@ DUP_SHARE = 0.9             # returns within DUP_TOL of each other on >= 90% of 
 DUP_TOL = 0.0002            # 2 bps: true duplicates differ by rounding only; index ETFs (XIC/XIU) fail it
 DUP_SKIP_CLASSES = ("etf", "fund", "index", "other")   # not searched for duplicates
 DUP_MIN_DAYS = 20           # candidate: same rounded return on two consecutive days, this many times
-EXCHANGE_RANK = {"TO": 0, "V": 1, "CN": 2, "NEO": 3}
+EXCHANGE_RANK = dict(config.mkt()["exchange_rank"])
 
 
 # ---- instrument classes ---------------------------------------------------------------------
@@ -67,6 +72,13 @@ def classify(ticker: str, eod_type: str, name: str) -> str:
     nm = (name or "").upper()
     if eod_type == "ETF":
         return "etf"
+    if ex == "US":                         # US-only cases (Canadian classes unchanged below)
+        if re.search(r"\bACQUISITION\b|\bSPAC\b", nm) or re.search(r"-(U|UN|WS)$", code):
+            return "spac"                  # blank-cheque companies and their units/warrants
+        if re.search(r"\bFUND\b|MUNICIPAL|\bINCOME TRUST\b|CLOSED-END", nm):
+            return "fund"                  # closed-end funds typed "Common Stock"
+        if "ADR" in nm.split() or "DEPOSITARY" in nm or "ADS" in nm.split():
+            return "cdr"                   # foreign companies' depositary receipts (like Canada's CDRs)
     if "INDEX" in nm:                      # S&P/TSX index levels listed as tickers (TXEW.TO, RTRE.TO)
         return "index"
     if re.search(r"SPLIT CORP|PHYSICAL|BITCOIN|ETHER\b|ETHEREUM|BULLION|SECTOR FUND|MINING TRUST|NINEPOINT", nm):
@@ -218,13 +230,29 @@ def sec_tickers(sym: pd.DataFrame) -> list:
     return list(sym.ticker)
 
 
+def mark_duplicates(bars: pd.DataFrame, dup: pd.DataFrame) -> pd.DataFrame:
+    """For each bar of a dropped ticker in a month where it duplicates another ticker, the canonical
+    ticker that also has a bar that day. Every candidate pair is considered; when several
+    canonicals qualify, the first in sorted order wins, so the result does not depend on the row
+    order of `dup` (SQL GROUP BY gives no order). Returns index, date, ret_tr, canonical,
+    canon_index, canon_ret of the marked bars."""
+    pairs = (dup[["dropped", "ym", "canonical"]].drop_duplicates()
+             .rename(columns={"dropped": "ticker"}).sort_values(["ticker", "ym", "canonical"]))
+    b = bars[["ticker", "date", "ret_tr"]].assign(ym=bars.date.dt.to_period("M"))
+    hit = b.reset_index().merge(pairs, on=["ticker", "ym"])
+    have = bars[["ticker", "date", "ret_tr"]].reset_index().rename(
+        columns={"ticker": "canonical", "ret_tr": "canon_ret", "index": "canon_index"})
+    hit = hit.merge(have, on=["canonical", "date"], how="inner")
+    return hit.sort_values(["index", "canonical"]).drop_duplicates("index").reset_index(drop=True)
+
+
 # ---- main build -----------------------------------------------------------------------------
 def build(since: str) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     con = duckdb.connect(str(DB_PATH), read_only=True)
     P = lambda *x: print(*x, flush=True)
 
-    sessions = tsx_sessions(since, con.execute("SELECT max(date) FROM prices").fetchone()[0])
+    sessions = market_sessions(since, con.execute("SELECT max(date) FROM prices").fetchone()[0])
     pd.DataFrame({"date": sessions}).to_parquet(OUT / "calendar.parquet", index=False)
     sset = set(sessions)
 
@@ -232,6 +260,7 @@ def build(since: str) -> None:
                                 any_value(name) name, any_value(type) eod_type, any_value(currency) currency,
                                 bool_or(delisted) in_delisted_list, bool_and(delisted) only_delisted
                          FROM symbols GROUP BY ticker""").df()
+    sym = sym.sort_values("ticker").reset_index(drop=True)          # SQL GROUP BY has no order
     sym["cls"] = [classify(t, ty, nm) for t, ty, nm in zip(sym.ticker, sym.eod_type, sym.name)]
 
     px = con.execute(f"SELECT * FROM prices WHERE date >= '{since}' ORDER BY ticker, date").df()
@@ -309,51 +338,54 @@ def build(since: str) -> None:
     first = bars.ticker.ne(bars.ticker.shift())
     bars.loc[first, "gap_sessions"] = 0
 
-    # BlackRock month-end check for members: close at the last session <= as_of vs file price
-    br = []
-    for f in sorted(XIC_DIR.glob("*.csv")):
-        d = pd.Timestamp(f.stem)
-        if d < pd.Timestamp(since):
-            continue
-        x = pd.read_csv(f, skiprows=2, thousands=",")
-        x = x[(x["Asset Class"] == "Equity") & x.Ticker.notna()]
-        s = sessions[sessions <= d][-1]
-        for tk, nm, pr in zip(x.Ticker.astype(str), x.Name.astype(str), pd.to_numeric(x.Price, errors="coerce")):
-            if not re.match(r"^[A-Z][A-Z0-9.]*$", tk):   # BlackRock placeholders: '-', '2299955D'
+    if XIC_DIR is not None:      # Canada: BlackRock XIC month-end prices (US: none)
+        # BlackRock month-end check for members: close at the last session <= as_of vs file price
+        br = []
+        for f in sorted(XIC_DIR.glob("*.csv")):
+            d = pd.Timestamp(f.stem)
+            if d < pd.Timestamp(since):
                 continue
-            br.append((tk.replace(".", "-") + ".TO", nm, s, d, pr))
-    brd = pd.DataFrame(br, columns=["xic_ticker", "xic_name", "date", "as_of", "br_price"])
-    # candidates: the plain symbol and its reused-symbol variants (CODE_old.TO, CODE_old1.TO)
-    have = bars[["ticker", "date", "as_traded_close", "close"]]
-    variants = {}
-    for t in sec_tickers(sym):
-        base = re.sub(r"_old\d*(?=\.TO$)", "", t)
-        if t.endswith(".TO"):
-            variants.setdefault(base, []).append(t)
-    cand = brd.assign(ticker=brd.xic_ticker.map(lambda t: variants.get(t, [t]))).explode("ticker")
-    m = cand.merge(have, on=["ticker", "date"], how="left")
-    m["err"] = (m.as_traded_close / m.br_price - 1).abs()
-    m = m.sort_values("err").drop_duplicates(["xic_ticker", "as_of"])   # best-matching variant
-    m.to_parquet(OUT / "blackrock_check.parquet", index=False)
+            x = pd.read_csv(f, skiprows=2, thousands=",")
+            x = x[(x["Asset Class"] == "Equity") & x.Ticker.notna()]
+            s = sessions[sessions <= d][-1]
+            for tk, nm, pr in zip(x.Ticker.astype(str), x.Name.astype(str), pd.to_numeric(x.Price, errors="coerce")):
+                if not re.match(r"^[A-Z][A-Z0-9.]*$", tk):   # BlackRock placeholders: '-', '2299955D'
+                    continue
+                br.append((tk.replace(".", "-") + ".TO", nm, s, d, pr))
+        brd = pd.DataFrame(br, columns=["xic_ticker", "xic_name", "date", "as_of", "br_price"])
+        # candidates: the plain symbol and its reused-symbol variants (CODE_old.TO, CODE_old1.TO)
+        have = bars[["ticker", "date", "as_traded_close", "close"]]
+        variants = {}
+        for t in sec_tickers(sym):
+            base = re.sub(r"_old\d*(?=\.TO$)", "", t)
+            if t.endswith(".TO"):
+                variants.setdefault(base, []).append(t)
+        cand = brd.assign(ticker=brd.xic_ticker.map(lambda t: variants.get(t, [t]))).explode("ticker")
+        m = cand.merge(have, on=["ticker", "date"], how="left")
+        m["err"] = (m.as_traded_close / m.br_price - 1).abs()
+        m = m.sort_values("err").drop_duplicates(["xic_ticker", "as_of"])   # best-matching variant
+        m.to_parquet(OUT / "blackrock_check.parquet", index=False)
 
-    # level anchor: where a member's as-traded close is off BlackRock's price by a stable
-    # factor (an event EODHD folded into the raw history without a split record: PWF, ECA,
-    # KML), rescale that month's closes. Levels only feed the $2 filter; returns untouched.
-    m = m.sort_values(["ticker", "as_of"])
-    m["factor"] = m.br_price / m.as_traded_close
-    nb_prev = (m.factor / m.groupby("ticker").factor.shift() - 1).abs() < LEVEL_STABLE
-    nb_next = (m.factor / m.groupby("ticker").factor.shift(-1) - 1).abs() < LEVEL_STABLE
-    fix = m[m.factor.notna() & ((m.factor - 1).abs() > LEVEL_MIN_GAP) & (nb_prev | nb_next)]
-    fix = fix.assign(month=fix.as_of.dt.to_period("M"))[["ticker", "month", "factor"]].drop_duplicates(["ticker", "month"])
-    m.assign(month=m.as_of.dt.to_period("M")).merge(fix.assign(anchored=True)[["ticker", "month", "anchored"]],
-        on=["ticker", "month"], how="left").fillna({"anchored": False}).drop(columns="month").to_parquet(
-        OUT / "blackrock_check.parquet", index=False)
-    bars["month"] = bars.date.dt.to_period("M")
-    bars = bars.merge(fix, on=["ticker", "month"], how="left")
-    bars["level_anchored"] = bars.factor.notna()
-    bars["as_traded_close"] = bars.as_traded_close * bars.factor.fillna(1.0)
-    bars = bars.drop(columns=["factor", "month"])
-    P(f"level-anchored to BlackRock: {int(bars.level_anchored.sum()):,} bars in {bars[bars.level_anchored].ticker.nunique()} tickers")
+        # level anchor: where a member's as-traded close is off BlackRock's price by a stable
+        # factor (an event EODHD folded into the raw history without a split record: PWF, ECA,
+        # KML), rescale that month's closes. Levels only feed the $2 filter; returns untouched.
+        m = m.sort_values(["ticker", "as_of"])
+        m["factor"] = m.br_price / m.as_traded_close
+        nb_prev = (m.factor / m.groupby("ticker").factor.shift() - 1).abs() < LEVEL_STABLE
+        nb_next = (m.factor / m.groupby("ticker").factor.shift(-1) - 1).abs() < LEVEL_STABLE
+        fix = m[m.factor.notna() & ((m.factor - 1).abs() > LEVEL_MIN_GAP) & (nb_prev | nb_next)]
+        fix = fix.assign(month=fix.as_of.dt.to_period("M"))[["ticker", "month", "factor"]].drop_duplicates(["ticker", "month"])
+        m.assign(month=m.as_of.dt.to_period("M")).merge(fix.assign(anchored=True)[["ticker", "month", "anchored"]],
+            on=["ticker", "month"], how="left").fillna({"anchored": False}).drop(columns="month").to_parquet(
+            OUT / "blackrock_check.parquet", index=False)
+        bars["month"] = bars.date.dt.to_period("M")
+        bars = bars.merge(fix, on=["ticker", "month"], how="left")
+        bars["level_anchored"] = bars.factor.notna()
+        bars["as_traded_close"] = bars.as_traded_close * bars.factor.fillna(1.0)
+        bars = bars.drop(columns=["factor", "month"])
+        P(f"level-anchored to BlackRock: {int(bars.level_anchored.sum()):,} bars in {bars[bars.level_anchored].ticker.nunique()} tickers")
+    else:
+        bars["level_anchored"] = False
 
     # quality flags (information up to T)
     # bars inside a scale flip, or above any price a TSX stock has traded at, have no valid level
@@ -409,19 +441,13 @@ def build(since: str) -> None:
     # mark rows of the dropped ticker, in the months the pair is a duplicate, on dates the
     # canonical ticker also has a bar (vectorized: (dropped, month) -> canonical, then a date check)
     dup["ym"] = pd.to_datetime(dup.ym).dt.to_period("M")
-    bars["ym"] = bars.date.dt.to_period("M")
-    pairs = dup[["dropped", "ym", "canonical"]].drop_duplicates(["dropped", "ym"]).rename(columns={"dropped": "ticker"})
-    hit = bars[["ticker", "date", "ym", "ret_tr"]].reset_index().merge(pairs, on=["ticker", "ym"])
-    have = bars[["ticker", "date", "ret_tr"]].reset_index().rename(
-        columns={"ticker": "canonical", "ret_tr": "canon_ret", "index": "canon_index"})
-    hit = hit.merge(have, on=["canonical", "date"], how="inner")
+    hit = mark_duplicates(bars, dup)
     bars["duplicate_of"] = None
     bars.loc[hit["index"].to_numpy(), "duplicate_of"] = hit.canonical.to_numpy()
     # inside a duplicate month, a day where the two returns differ (a splice, e.g. ARIS.TO on
     # 2020-06-01 when GCM's history starts under it) can't be settled: quarantine the kept one
     mism = hit[(hit.ret_tr - hit.canon_ret).abs() >= DUP_TOL]
     bars.loc[mism.canon_index.to_numpy(), "event_flag"] = bars.loc[mism.canon_index.to_numpy(), "event_flag"] + "duplicate_mismatch;"
-    bars = bars.drop(columns="ym")
     P(f"duplicate pairs: {dup[['a', 'b']].drop_duplicates().shape[0]} ({len(dup)} pair-months); "
       f"rows marked duplicate: {int(bars.duplicate_of.notna().sum()):,}; mismatch days quarantined: {len(mism):,}")
 
@@ -451,14 +477,21 @@ def build(since: str) -> None:
         "SELECT ticker, date, close FROM ohlcv_daily ORDER BY ticker, date").df()
     y["date"] = pd.to_datetime(y.date)
     y["ret_y"] = y.groupby("ticker").close.pct_change()
-    d = bars.loc[disputed, ["ticker", "date", "ret_tr", "ret_eodhd_adj", "gap_sessions"]].merge(
+    if config.market() == "us":
+        y["ticker"] = y.ticker + ".US"          # the Yahoo cache stores plain US symbols
+    d = bars.loc[disputed, ["ticker", "date", "ret_tr", "ret_eodhd_adj", "gap_sessions", "dividend", "prev_close"]].merge(
         y[["ticker", "date", "ret_y"]], on=["ticker", "date"], how="left")
     d.loc[d.gap_sessions > 0, "ret_y"] = np.nan
+    if not YAHOO_ADJUSTED:   # Yahoo closes without dividends: compare price-only returns
+        div_part = (d.dividend / d.prev_close).fillna(0.0)
+        d["ret_tr"], d["ret_eodhd_adj"] = d.ret_tr - div_part, d.ret_eodhd_adj - div_part
     d["verdict"] = "unresolved"
     d.loc[(d.ret_tr - d.ret_y).abs() <= DISPUTE_TOL, "verdict"] = "confirmed_by_yahoo"
     d.loc[(d.verdict == "unresolved") & ((d.ret_eodhd_adj - d.ret_y).abs() <= DISPUTE_TOL), "verdict"] = "eodhd_confirmed_by_yahoo"
-    # BlackRock month-end check for what is still unresolved
-    mm = pd.read_parquet(OUT / "blackrock_check.parquet")
+    # BlackRock month-end check for what is still unresolved (Canada only)
+    mm = pd.read_parquet(OUT / "blackrock_check.parquet") if XIC_DIR is not None else pd.DataFrame(
+        {"ticker": pd.Series(dtype=object), "br_price": pd.Series(dtype=float),
+         "as_of": pd.Series(dtype="datetime64[ns]"), "date": pd.Series(dtype="datetime64[ns]")})
     mm = mm[mm.ticker.notna() & mm.br_price.notna()].sort_values(["ticker", "as_of"])
     mm["prev_br"] = mm.groupby("ticker").br_price.shift()
     mm["prev_date"] = mm.groupby("ticker").date.shift()
@@ -501,7 +534,7 @@ def build(since: str) -> None:
     sec["foreign_mixed"] = sec.index.isin(set(foreign.index))
     sec["scale_break"] = sec.index.isin(set(bars.loc[bars.scale_break_ticker, "ticker"]))
     sec["duplicate_of"] = None   # ticker-level note only; the row-level flag in bars is what counts
-    for r in dup.drop_duplicates("dropped").itertuples():
+    for r in dup.sort_values(["dropped", "canonical"]).drop_duplicates("dropped").itertuples():
         sec.loc[r.dropped, "duplicate_of"] = r.canonical
     sec.reset_index().to_parquet(OUT / "securities.parquet", index=False)
     P(f"securities: {len(sec):,}; by class: {sec.cls.value_counts().to_dict()}")

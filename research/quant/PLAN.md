@@ -250,3 +250,15 @@ only truly clean test.
 5. Outside series (WTI, gold, CAD/USD, prior US session, Canada 10y): fetch (~10 requests) or
    leave out?
 6. Location: this folder (`research/quant/`, the brief's layout inside it), or a separate repo?
+
+### Reproducibility defect found 2026-12-01 (while adding the US market)
+
+Rebuilding the Canadian clean layer to prove the multi-market refactor changed nothing showed
+that duplicate marking was not deterministic: the duplicate pairs (28,752 pair-months) were
+identical, but when a ticker duplicated several others in one month, which one was kept
+depended on SQL row order. Effect between two builds: 10,887 of 20.8M bars (0.05%) with a
+different `duplicate_of`, 349 changing duplicate status, 61 changing quarantine. Fixed
+(`mark_duplicates`, sorted tie-break, tested with shuffled input; securities order sorted too).
+The Canadian files the research used were restored from a backup, so every Canadian report
+matches its data; a future Canadian rebuild with the fixed code will differ from them in those
+~11k bars (negligible against the reported effects, but not zero). The US build uses the fixed code.

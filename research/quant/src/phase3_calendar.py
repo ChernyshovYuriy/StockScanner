@@ -7,6 +7,7 @@ Usage: python -m research.quant.src.phase3_calendar   -> reports/03_calendar.md,
 """
 from __future__ import annotations
 
+import os
 from typing import Dict, List
 
 import matplotlib
@@ -23,8 +24,8 @@ from research.quant.src.signals.calendar import session_attributes
 PHASE = "3"
 LAGS = 5
 MIN_NAMES = 5                   # stock patterns: days with at least this many pattern stocks
-LIQUID_DV = 5_000_000           # liquid sub-universe: 60-day median dollar volume
-XIU_COST = 0.0015               # round trip for market-level timing (cost bucket >= $20M)
+LIQUID_DV = float(config.mkt()["liquid_sub_dv"])          # liquid sub-universe: 60-day median $ volume
+XIU_COST = config.mkt()["bench_cost_bps"] / 1e4           # round trip for market-level timing in the benchmark
 Q_FDR, T_MIN, YEARS_MIN, T_LIQ = 0.10, 3.0, 6, 2.0
 HALF_SPLIT = pd.Timestamp("2021-06-01")
 DOW = ["Mon", "Tue", "Wed", "Thu", "Fri"]
@@ -81,6 +82,11 @@ POSTHOC: List[dict] = [dict(id="C3-44", kind="xiu_overnight", family="calendar:o
                             parameters="XIU.TO daily; added after C3-21")]
 ALL = MARKET + STOCK + POSTHOC
 assert len(ALL) == 44 and ALL[-1]["id"] == "C3-44"
+# QUANT_ONLY=id,id,...: test only these pre-registered candidates (the US replication's subset)
+ONLY = {x for x in os.environ.get("QUANT_ONLY", "").split(",") if x}
+if ONLY:
+    MARKET, STOCK, POSTHOC = ([c for c in g if c["id"] in ONLY] for g in (MARKET, STOCK, POSTHOC))
+    ALL = MARKET + STOCK + POSTHOC
 
 
 def pattern_mask(p: pd.DataFrame, key: str) -> pd.Series:
@@ -250,6 +256,13 @@ def main() -> None:
 def write_report(tab: pd.DataFrame, mkt: pd.DataFrame, att: pd.DataFrame, results: dict, n_registry: int) -> None:
     figs = config.path("reports") / "figs"
     figs.mkdir(parents=True, exist_ok=True)
+    full = not ONLY
+    if full:
+        _figures(tab, figs)
+    _write(tab, mkt, results, n_registry, full)
+
+
+def _figures(tab, figs) -> None:
     fig, axes = plt.subplots(1, 3, figsize=(15, 4))
     for ax, ids, labels, title in [
         (axes[0], [f"C3-{i:02d}" for i in range(1, 6)], DOW, "Day of week"),
@@ -277,6 +290,9 @@ def write_report(tab: pd.DataFrame, mkt: pd.DataFrame, att: pd.DataFrame, result
     fig.tight_layout()
     fig.savefig(figs / "03_calendar_stock.png", dpi=120)
     plt.close(fig)
+
+
+def _write(tab, mkt, results, n_registry, full) -> None:
 
     show = ["description", "n", "n_pattern", "est_bps", "ci_lo", "ci_hi", "t", "p_bh", "years", "halves",
             "t_liq", "xiu_bps", "cost_bps", "edge_bps", "verdict"]
@@ -315,10 +331,10 @@ def write_report(tab: pd.DataFrame, mkt: pd.DataFrame, att: pd.DataFrame, result
     W(fmt.loc[[c["id"] for c in MARKET + POSTHOC]].to_markdown() + "\n")
     W("C3-44 was added AFTER seeing C3-21 (is the overnight premium available in XIU, a cheap instrument?). "
       "It is labelled post hoc and counted in the multiple-testing denominator; treat it as a HYPOTHESIS.\n")
-    W("![market](figs/03_calendar_market.png)\n")
+    W("![market](figs/03_calendar_market.png)\n" if full else "")
     W("### Stock-level sequences (bps per trade vs the universe)\n")
     W(fmt.loc[[c["id"] for c in STOCK]].drop(columns="xiu_bps").to_markdown() + "\n")
-    W("![stock](figs/03_calendar_stock.png)\n")
+    W("![stock](figs/03_calendar_stock.png)\n" if full else "")
     W("### Why each candidate failed\n")
     W(tab[tab.verdict != "promoted"][["why"]].to_markdown() + "\n")
     W("### Context: mean daily returns, in-sample\n")

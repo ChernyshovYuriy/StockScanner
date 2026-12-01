@@ -16,7 +16,7 @@ STOCK_FEATURES = ["mom_1", "mom_5", "mom_20", "mom_60", "mom_252", "mom_12_1", "
                   "down_streak", "up_streak", "ret_z", "gap_z",
                   "M1_L1", "M1_L5", "M2_L1", "M2_L5", "M3_L1", "M3_L5"]
 DAY_FEATURES = ["bench_ret", "mkt_ret_20", "p_stressed"]
-ETFS = ["XEG.TO", "XFN.TO", "XGD.TO", "XMA.TO", "XRE.TO", "XIT.TO", "XUT.TO", "XST.TO", "ZIN.TO", "PPLN.TO", "ZJG.TO"]
+ETFS = list(config.mkt()["sector_etfs"])
 
 
 def residual_signals(panel: pd.DataFrame, i0=None, i1=None, grid_start=None, allow_holdout: bool = False,

@@ -112,8 +112,12 @@ def winsorize(s: pd.Series, by: pd.Series, pct: float = 0.01) -> pd.Series:
 
 # ---- sectors (point in time) --------------------------------------------------------------------
 def xic_sectors() -> pd.DataFrame:
-    """(as_of, ticker, sector) from BlackRock files; usable from the session AFTER as_of."""
+    """(as_of, ticker, sector) from BlackRock files; usable from the session AFTER as_of.
+    Empty outside Canada (no BlackRock files)."""
     rows = []
+    if not config.mkt()["xic_dir"]:
+        return pd.DataFrame({"as_of": pd.Series(dtype="datetime64[ns]"), "ticker": pd.Series(dtype=object),
+                             "sector": pd.Series(dtype=object)})
     for p in sorted(XIC_DIR.glob("*.csv")):
         x = pd.read_csv(p, skiprows=2, thousands=",")
         x = x[(x["Asset Class"] == "Equity") & x.Ticker.notna()]

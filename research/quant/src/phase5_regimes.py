@@ -6,6 +6,7 @@ Usage: python -m research.quant.src.phase5_regimes   -> reports/05_regimes.md, f
 """
 from __future__ import annotations
 
+import os
 from typing import Dict, List
 
 import matplotlib
@@ -23,7 +24,7 @@ from research.quant.src.regimes.hmm import causal_regimes, market_features, stan
 PHASE = "5"
 Q_FDR, T_MIN, T_LIQ = 0.10, 3.0, 2.0
 HALF_SPLIT = pd.Timestamp("2021-06-01")
-XIU_COST = 0.0015
+XIU_COST = config.mkt()["bench_cost_bps"] / 1e4
 FIRST_FIT = "2016-12-01"
 
 # earlier candidates with a daily series, and when each day's value is fully known (sessions after
@@ -49,6 +50,10 @@ for j, cid in enumerate(PRIOR, start=3):
                       description=f"Regime x {cid}: its daily series, stressed minus calm",
                       parameters=f"target={cid}; same regime model as C5-01"))
 assert len(CANDS) == 49 and CANDS[-1]["id"] == "C5-49"
+# QUANT_ONLY=id,id,...: test only these pre-registered candidates (the US replication's subset)
+ONLY = {x for x in os.environ.get("QUANT_ONLY", "").split(",") if x}
+if ONLY:
+    CANDS = [c for c in CANDS if c["id"] in ONLY]
 
 
 def conditional_rule(net: pd.Series, regime: pd.Series, resolve: int) -> pd.Series:
@@ -105,7 +110,7 @@ def main() -> None:
     ew = panel.groupby("date").mom_1.mean()
     xiu_in = panel.groupby("date").bench_ret.first()
     results = {}
-    for c in CANDS[:2]:
+    for c in [c for c in CANDS if c["target"] is None]:
         h = c["h"]
         lr = np.log1p(ew)
         y = np.expm1(lr.rolling(h, min_periods=h).sum().shift(-(h + 1)))     # close T+1 -> T+1+h
@@ -135,7 +140,7 @@ def main() -> None:
                                 h1=y[lo & (d_ == 1)].mean() - y[lo & (d_ == 0)].mean(),
                                 h2=y[hi & (d_ == 1)].mean() - y[hi & (d_ == 0)].mean(),
                                 cond=timing.mean(), uncond=bh.mean(), time_in=pos.mean(), n_switch=int(switches.sum()))
-    for c in CANDS[2:]:
+    for c in [c for c in CANDS if c["target"]]:
         s = series.load(c["target"])
         lags = int(s.lags.iloc[0])
         xs, xl, net = s.x, s.get("x_liq"), s.get("net")
@@ -255,8 +260,9 @@ def write_report(tab, reg, Z, xiu, results, n_registry) -> None:
       "(C5-01/02: XIU timing vs buy-and-hold); `time_in` = share of days the conditional rule acts.\n")
     W(show.to_markdown() + "\n")
     W("![t](figs/05_regime_t.png)\n")
-    W(f"C5-01 timing: in the market {results['C5-01']['time_in']:.0%} of days, {results['C5-01']['n_switch']} "
-      f"switches; C5-02: {results['C5-02']['time_in']:.0%}, {results['C5-02']['n_switch']} switches.\n")
+    if "C5-01" in results and "C5-02" in results:
+        W(f"C5-01 timing: in the market {results['C5-01']['time_in']:.0%} of days, {results['C5-01']['n_switch']} "
+          f"switches; C5-02: {results['C5-02']['time_in']:.0%}, {results['C5-02']['n_switch']} switches.\n")
     stat_ok = tab[(tab.p_bh <= Q_FDR) & (tab.t.abs() >= T_MIN) & tab.target.str.startswith("C")]
     if len(stat_ok):
         W("### Closer look: candidates that pass the statistics\n")
