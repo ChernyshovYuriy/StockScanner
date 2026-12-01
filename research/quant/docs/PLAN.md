@@ -421,3 +421,49 @@ These rules also apply to any future Canadian rebuild (the restored Canadian fil
 after costs; Canada's near-misses weakened (C5-41 3.71 -> 1.94, C3-21 3.55 -> 2.60). Canadian vs
 US t correlate 0.69, 28/31 US signs positive: weak common effects, none tradable.
 Report: `reports/us/US_REPLICATION.md`.
+
+## Phase 9: many weak signals, combined and traded cost-aware (pre-registered 2026-12-01, before any code or result)
+
+**Question.** Phase 4 tested each reversal signal alone, as a decile book fully replaced every
+session; gross edges of 1-6 bps/day were eaten by ~2 full turnovers a day. The approach in the
+brief combines many weak signals and trades only when the change is worth its cost. Does a
+combined signal, traded with no-trade bands, keep enough of the gross edge to be positive after
+costs? US first (lower costs, unused holdout); then Canada in-sample.
+
+**Signals (8, fixed, no selection).** Phase 4's reversal definitions, data up to close T:
+reversal_signal (L = 1 and 5) of M0 raw returns, M1 market residual, M2 market + nearest sector
+ETF residual, M3 PCA-5 residual (`src/signals/residuals.py`, unchanged).
+
+**Combination (walk-forward, causal).** Each session T, each signal is ranked cross-sectionally
+to (-0.5, 0.5) (missing -> 0, as `rank_normalize`). Weight b_k(T) = mean daily rank IC of signal k
+against fwd_cc_1 (close T+1 -> close T+2) over the trailing 252 signal dates whose labels are
+complete by close T (signal dates <= T-2); negative weights allowed. Composite S(T) = sum b_k x
+rank_k. Scored from the first date with 252 IC days (~2018-01); in-sample evaluation 2018-01-02..
+2025-11-28.
+
+**Portfolio (decided at close T on S(T), traded at close T+1, earns from close T+1).**
+Universe as `load.py`. Equal weight within each leg, resized daily (all |weight changes| pay
+cost). A held name that leaves the universe or stops trading is sold at its last close.
+- C9-01 (control, no band): long top decile of S, short bottom decile, fully reset each session.
+- C9-02 (narrow band): enter long in the top 10%, hold until it falls out of the top 30%; shorts
+  mirror (enter bottom 10%, exit above the bottom 30%).
+- C9-03 (wide band): enter top 10%, hold until below the median; shorts mirror.
+- C9-04 (long-only, wide band): the long leg of C9-03 only; statistic = daily net return minus
+  SPY (or XIU for Canada).
+Capital: $1M per leg. Costs: half the market's round-trip bucket cost (by 60-day median dollar
+volume on T) per unit traded, plus slippage 5 bps per 1% of ADV traded; borrow 1%/yr on the
+short notional. Quarantined/missing returns count as 0.
+
+**Promotion (unchanged bar).** Newey-West (5 lags) t of the daily net return >= 3; BH q = 0.10
+over the market's cumulative registry (US: 31 + 4; Canada: 129 + 4); same sign in >= 6 of 8
+years and both halves (split 2022-01-01); the same rule run on the liquid sub-universe (US
+>= $50M/day, Canada >= $5M/day) same sign with |t| >= 2; mean net > 0. Reported alongside:
+gross, costs, turnover, average names per leg, and the cost saved vs the control.
+
+**Holdout (US only; the Canadian holdout is spent).** If any of C9-01..04 is promoted on US
+in-sample, the promoted one with the highest t gets one run on 2025-12-01..2026-11-30, the same
+rules continuing causally (weights keep updating from trailing data). Pass: mean daily net
+(C9-04: net minus SPY) > 0 with Newey-West t >= 2. Nothing else is run on the holdout.
+
+**Canada.** The same four definitions with Canadian costs and universe, in-sample only. A
+promotion there cannot be confirmed on spent data; it would justify only a forward paper record.
