@@ -3,7 +3,8 @@ import pandas as pd
 
 import numpy as np
 
-from research.quant.src.data.build_clean import as_traded_factor, classify, scale_checks, verify_dividends, verify_splits
+from research.quant.src.data.build_clean import (as_traded_factor, classify, scale_checks, verify_dividends,
+                                                 verify_splits, volume_split_basis)
 
 
 def _close(values, start="2025-11-26"):
@@ -146,3 +147,19 @@ def test_mark_duplicates_is_order_independent_and_uses_a_canonical_with_a_bar():
     assert h1.equals(h2)
     got = dict(zip(bars.loc[h1["index"], "date"], h1.canonical))
     assert got[d[0]] == "A" and got[d[2]] == "B"       # A has no bar on day 3 -> B
+
+
+def test_volume_split_basis_detects_as_traded_volume():
+    idx = pd.bdate_range("2022-01-03", periods=60)
+    d = idx[30]
+    sp = pd.DataFrame({"date": [d], "ratio": [1 / 50]})        # 1-for-50 consolidation
+    adjusted = pd.Series(1_000.0, index=idx)                   # level across the split
+    as_traded = pd.Series(np.where(idx < d, 50_000.0, 1_000.0), index=idx)   # drops 50x
+    halfway = pd.Series(np.where(idx < d, 7_000.0, 1_000.0), index=idx)      # ~half the log jump
+    assert list(volume_split_basis(adjusted, sp).verdict) == ["adjusted"]
+    assert list(volume_split_basis(halfway, sp).verdict) == ["ambiguous"]
+    got = volume_split_basis(as_traded, sp)
+    assert list(got.verdict) == ["raw"]
+    assert np.allclose(as_traded * as_traded_factor(idx, got), 1_000.0)
+    small = pd.DataFrame({"date": [d], "ratio": [1.2]})        # too small to judge: left alone
+    assert volume_split_basis(as_traded, small).empty

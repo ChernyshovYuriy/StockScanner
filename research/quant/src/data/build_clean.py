@@ -57,9 +57,20 @@ DISPUTE_TOL = 0.005         # daily return disagreement that needs a third sourc
 MONTH_TOL = 0.01            # month total return vs BlackRock's, to confirm ours
 LEVEL_MIN_GAP = 0.02        # BlackRock level anchor: only gaps above 2%...
 LEVEL_STABLE = 0.02         # ...that repeat (within 2%) in a neighbouring month
+VOL_SPLIT_MIN_LOG = np.log(1.5)   # splits smaller than 1.5x can't be told from volume noise
+VOL_WINDOW = 20             # sessions either side of a split to compare volume levels
+VOL_RAW_SCORE = 0.75        # volume jump / log ratio >= this: volume left as traded
+VOL_ADJ_SCORE = 0.25        # <= this: adjusted; in between: ambiguous (liquidity takes the lower)
+FOREIGN_MIN_PRICE = 5.0     # series check: closes at or above this (cents are visible there)...
+FOREIGN_WHOLE_SHARE = 0.10  # ...a delisted-only code closing on whole units this often...
+FOREIGN_MAX_MEDIAN = 1000.0 # ...or at a median above this is another market's (or a future's) prices
+TEST_CODE = r"^(Z[A-Z]ZZT|[AN]TEST|ZXYZ|IGZ)(-[A-Z])?$"           # exchange test symbols
+TEST_NAME = r"TEST STOCK|SYMBOLOGY TEST|Tst Security"
 DUP_MIN_PRICE = 1.0         # duplicate search ignores closes below $1 (shared penny ticks)
 DUP_SHARE = 0.9             # returns within DUP_TOL of each other on >= 90% of the days both trade
 DUP_TOL = 0.0002            # 2 bps: true duplicates differ by rounding only; index ETFs (XIC/XIU) fail it
+DUP_LOOSE_TOL = 0.002       # a pair verified at DUP_TOL in some month: its other months at 0.2%
+                            # (copies a cent apart, FB_old/META 2017); also the splice-day test
 DUP_SKIP_CLASSES = ("etf", "fund", "index", "other")   # not searched for duplicates
 DUP_MIN_DAYS = 20           # candidate: same rounded return on two consecutive days, this many times
 EXCHANGE_RANK = dict(config.mkt()["exchange_rank"])
@@ -160,6 +171,28 @@ def as_traded_factor(index: pd.DatetimeIndex, splits: pd.DataFrame) -> pd.Series
     for d, ratio in zip(splits.date, splits.ratio):
         f[index < d] *= ratio
     return f
+
+
+def volume_split_basis(volume: pd.Series, splits: pd.DataFrame) -> pd.DataFrame:
+    """Whether EODHD left each split's volume as traded. Its volume is usually on the fully
+    split-adjusted share basis (AAPL 2020 4:1: 187M before the split, on the $499 close), but not
+    always (SOS 2022 1:50: 15M at $0.17, then 0.5M at $8.31). Across an adjusted split, volume
+    stays level; across an unadjusted one it jumps by the ratio. Score = log(median volume of
+    VOL_WINDOW sessions after / before the effective date) / log(ratio): >= VOL_RAW_SCORE "raw",
+    <= VOL_ADJ_SCORE "adjusted", else "ambiguous" (US 2015-2026: ~11% of splits, since volume
+    itself shifts around splits). Ratios under 1.5x are not judged."""
+    v = volume.where(volume > 0)
+    out = []
+    for d, ratio in zip(splits.date, splits.ratio):
+        lr = np.log(ratio)
+        if abs(lr) < VOL_SPLIT_MIN_LOG:
+            continue
+        pre, post = v[v.index < d].tail(VOL_WINDOW).median(), v[v.index >= d].head(VOL_WINDOW).median()
+        if not (pre > 0 and post > 0):
+            out.append((d, ratio, "ambiguous")); continue
+        score = np.log(post / pre) / lr
+        out.append((d, ratio, "raw" if score >= VOL_RAW_SCORE else "adjusted" if score <= VOL_ADJ_SCORE else "ambiguous"))
+    return pd.DataFrame(out, columns=["date", "ratio", "verdict"])
 
 
 def scale_checks(ret: pd.Series, volume: pd.Series, split_ratio: pd.Series):
@@ -289,6 +322,7 @@ def build(since: str) -> None:
         flag = pd.Series("", index=g.index)
         g["as_traded_close"] = close
         g["split_adj_close"] = close
+        g["vol_alt"] = 1.0
         if t in spg:
             v = verify_splits(close.dropna(), spg[t], g.adjusted_close.dropna())
             g["as_traded_close"] = close * as_traded_factor(g.index, v[v.verdict == "already_in_raw"])
@@ -298,6 +332,13 @@ def build(since: str) -> None:
             # closes still show (accepted ones, on their effective date).
             acc = v[v.verdict == "accepted"].assign(date=lambda x: x.effective_date)
             g["split_adj_close"] = close / as_traded_factor(g.index, acc)
+            # ...and the volume too, where EODHD left a split's volume as traded (US: SOS);
+            # vol_alt: the volume multiplier if the ambiguous splits were as traded too
+            vb = volume_split_basis(g.volume, acc)
+            g["volume"] = g.volume * as_traded_factor(g.index, vb[vb.verdict == "raw"])
+            g["vol_alt"] = as_traded_factor(g.index, vb[vb.verdict == "ambiguous"])
+            for r in vb.itertuples():
+                ev_rows.append((t, "split_volume", r.date, r.ratio, r.verdict, r.date, np.nan))
             for r in v.itertuples():
                 ev_rows.append((t, "split", r.date, r.ratio, r.verdict, r.effective_date, np.nan))
                 if r.verdict == "accepted":
@@ -398,7 +439,8 @@ def build(since: str) -> None:
     bars["ohlc_bad"] = (bars.high < bars[["open", "close"]].max(axis=1) * (1 - 1e-6)) | (bars.low > bars[["open", "close"]].min(axis=1) * (1 + 1e-6))
     # dollars traded = split-adjusted close * EODHD volume (both on the same share basis);
     # checked against Yahoo's split-adjusted price * volume for TLRY, WEED, ACB, HUT
-    dollar = bars.split_adj_close * bars.volume
+    # where a split's volume basis is ambiguous, the lower of the two readings (conservative)
+    dollar = bars.split_adj_close * bars.volume * np.minimum(1.0, bars.vol_alt)
     bars["med_dollar_vol_60"] = dollar.groupby(bars.ticker).transform(lambda s: s.rolling(60, min_periods=20).median().shift())
     bars["liquid"] = (bars.prev_as_traded_close >= LIQ_PRICE) & (bars.med_dollar_vol_60 >= LIQ_DOLLAR_VOL)
 
@@ -425,11 +467,13 @@ def build(since: str) -> None:
               GROUP BY ALL HAVING count(*) >= {DUP_MIN_DAYS}),
         g AS (SELECT ticker, date, r0 FROM b WHERE close >= {DUP_MIN_PRICE} AND r0 IS NOT NULL),
         o AS (SELECT m.a, m.b, date_trunc('month', x.date) AS ym, count(*) overlap, min(x.date) first, max(x.date) last,
-                     avg(CASE WHEN abs(x.r0 - y.r0) < {DUP_TOL} THEN 1 ELSE 0 END) share
+                     avg(CASE WHEN abs(x.r0 - y.r0) < {DUP_TOL} THEN 1 ELSE 0 END) share,
+                     avg(CASE WHEN abs(x.r0 - y.r0) < {DUP_LOOSE_TOL} THEN 1 ELSE 0 END) share_loose
               FROM m JOIN g x ON x.ticker = m.a JOIN g y ON y.ticker = m.b AND y.date = x.date
-              GROUP BY ALL)
-        SELECT m.a, m.b, m.n, o.ym, o.overlap, o.first, o.last, o.share FROM m JOIN o USING (a, b)
-        WHERE o.share >= {DUP_SHARE}""").df()
+              GROUP BY ALL),
+        v AS (SELECT DISTINCT a, b FROM o WHERE share >= {DUP_SHARE})
+        SELECT m.a, m.b, m.n, o.ym, o.overlap, o.first, o.last, o.share FROM m JOIN o USING (a, b) JOIN v USING (a, b)
+        WHERE o.share >= {DUP_SHARE} OR o.share_loose >= {DUP_SHARE}""").df()
     dcon.close()
     info = sym.set_index("ticker")
     def rank(t):
@@ -446,7 +490,7 @@ def build(since: str) -> None:
     bars.loc[hit["index"].to_numpy(), "duplicate_of"] = hit.canonical.to_numpy()
     # inside a duplicate month, a day where the two returns differ (a splice, e.g. ARIS.TO on
     # 2020-06-01 when GCM's history starts under it) can't be settled: quarantine the kept one
-    mism = hit[(hit.ret_tr - hit.canon_ret).abs() >= DUP_TOL]
+    mism = hit[(hit.ret_tr - hit.canon_ret).abs() >= DUP_LOOSE_TOL]
     bars.loc[mism.canon_index.to_numpy(), "event_flag"] = bars.loc[mism.canon_index.to_numpy(), "event_flag"] + "duplicate_mismatch;"
     P(f"duplicate pairs: {dup[['a', 'b']].drop_duplicates().shape[0]} ({len(dup)} pair-months); "
       f"rows marked duplicate: {int(bars.duplicate_of.notna().sum()):,}; mismatch days quarantined: {len(mism):,}")
@@ -517,6 +561,19 @@ def build(since: str) -> None:
     # suspect moves and unresolved events -> quarantine those bars' returns. foreign_mixed
     # (volume on Canadian holidays) is a ticker-level warning only: its holiday bars are
     # already dropped, and quarantining its whole history would discard real data.
+    # Series that are not this market's stock prices (US data, 2026-12-01): delisted-only codes
+    # carrying a foreign listing's or a future's prices (VPI.US ~64,000 won-like whole numbers,
+    # HSBA.US in pence, GC.US gold ~$1,500), and exchange test symbols (ZVZZT, NTEST).
+    # Active codes are trusted (BRK-A and NVR close on whole dollars legitimately).
+    sel = bars[bars.as_traded_close >= FOREIGN_MIN_PRICE]
+    whole = (sel.as_traded_close - sel.as_traded_close.round()).abs().lt(1e-6).groupby(sel.ticker).mean()
+    medpx = sel.groupby("ticker").as_traded_close.median()
+    odl = info.only_delisted.reindex(whole.index).fillna(False).astype(bool)
+    foreign_px = set(whole.index[odl & ((whole >= FOREIGN_WHOLE_SHARE) | (medpx.reindex(whole.index) > FOREIGN_MAX_MEDIAN))])
+    codes = info.code.fillna("")
+    test = set(info.index[codes.str.match(TEST_CODE) | info.name.fillna("").str.contains(TEST_NAME, case=False)])
+    P(f"series not this market's stock prices: {len(foreign_px)} foreign/future-priced, {len(test & set(bars.ticker))} test symbols")
+    foreign = pd.Series(1, index=sorted(set(foreign.index) | foreign_px | test))
     bars["foreign_mixed"] = bars.ticker.isin(set(foreign.index))
     bars["scale_break_ticker"] = bars.ticker.isin(set(bars.loc[bars.scale_flag.str.contains("scale_break"), "ticker"]))
     bars["quarantine"] = ((bars.move_check == "suspect_spike") | bars.event_flag.str.len().gt(0)
@@ -532,6 +589,7 @@ def build(since: str) -> None:
                                    liquid_days=("liquid", "sum"), quarantined=("quarantine", "sum"))
     sec = sym.set_index("ticker").join(s, how="left")
     sec["foreign_mixed"] = sec.index.isin(set(foreign.index))
+    sec["series_flag"] = np.where(sec.index.isin(test), "test_symbol", np.where(sec.index.isin(foreign_px), "foreign_price", ""))
     sec["scale_break"] = sec.index.isin(set(bars.loc[bars.scale_break_ticker, "ticker"]))
     sec["duplicate_of"] = None   # ticker-level note only; the row-level flag in bars is what counts
     for r in dup.sort_values(["dropped", "canonical"]).drop_duplicates("dropped").itertuples():

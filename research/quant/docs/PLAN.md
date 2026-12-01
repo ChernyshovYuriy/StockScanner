@@ -385,3 +385,31 @@ reversal, HMM on SPY features); U-29..31 = C6-07..09 (LightGBM walk-forward, h =
 costs) with Benjamini-Hochberg q = 0.10 over the 31 US tests (a fresh data set; the Canadian
 registry's count is reported alongside). Anything promoted gets one shot on the US holdout with
 the Phase 8 style rule written before it is run.
+
+### US data gate result (2026-12-01)
+
+Download: 18,258 tickers with prices (5,883 active, 12,375 delisted), 33.7M bars 2007-01-03..
+2026-11-30; 4,350 delisted codes have no bars since 2007 (gone before the window). The first
+clean build failed the gate; three US-specific defects were found and fixed in `build_clean.py`
+before any research used the data (report: `reports/us/00_data_audit.md`):
+
+1. **Volume basis is inconsistent.** EODHD's US volume is usually split-adjusted (AAPL 2020) but
+   sometimes as traded (SOS 2022 1:50, confirmed 20x vs Yahoo for its 2026 split). Dollar
+   volume was inflated by the split ratio for such names (SOS: "$40B/day" as a penny stock).
+   Each verified split >= 1.5x is now judged from the volume jump across it: adjusted 3,271,
+   as traded 293 (corrected), ambiguous 554 (liquidity takes the lower of the two readings).
+2. **Another market's prices under US codes.** Delisted-only codes carrying foreign listings
+   (VPI ~64,000 won-like, HSBA in pence, Kuwaiti/Colombian/Philippine names) or a future
+   (GC.US gold): closes on whole units >= 10% of the time, or median > $1,000. 727 codes
+   excluded (ticker-level foreign_mixed). Active codes trusted (BRK-A, NVR legitimately whole).
+3. **Exchange test symbols** (ZVZZT, NTEST, ATEST...): 41 excluded.
+
+Also: renamed companies are stored under both codes (BK/BNY, EQR/VMRK, FB_old/META); copies a
+cent apart failed the 2bp month test, so a pair verified in one month is now tested at 0.2% in
+its other months (residual double counting 0.025% of universe days, all genuine spin-off
+splices). Gate after fixes: SPY/IWM/QQQ/XLK/AAPL/MSFT match the NYSE calendar exactly (2,995
+sessions, none missing or extra); Yahoo price returns differ by > 0.5% on 0.022% of 4.4M liquid
+ticker-days; universe 1,600-2,300 names a year, 33% of in-sample names later delisted.
+Known limit: a recycled delisted code carrying another company's prices at ordinary US price
+levels (e.g. Grand Casinos, gone in the 1990s, with bars to 2020) cannot be detected.
+These rules also apply to any future Canadian rebuild (the restored Canadian files are unchanged).
