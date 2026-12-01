@@ -413,3 +413,11 @@ ticker-days; universe 1,600-2,300 names a year, 33% of in-sample names later del
 Known limit: a recycled delisted code carrying another company's prices at ordinary US price
 levels (e.g. Grand Casinos, gone in the 1990s, with bars to 2020) cannot be detected.
 These rules also apply to any future Canadian rebuild (the restored Canadian files are unchanged).
+
+### US replication outcome (2026-12-01)
+
+0 of 31 promoted; the US holdout is not used. Closest: U-01 overnight-minus-intraday t = 2.60
+(BH p 0.009, +4.5 bps/day after cost) below the |t| >= 3 bar; best reversal t = 2.89 but negative
+after costs; Canada's near-misses weakened (C5-41 3.71 -> 1.94, C3-21 3.55 -> 2.60). Canadian vs
+US t correlate 0.69, 28/31 US signs positive: weak common effects, none tradable.
+Report: `reports/us/US_REPLICATION.md`.

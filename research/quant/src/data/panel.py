@@ -147,8 +147,11 @@ def build_range(start: str, i0, i1, allow_holdout: bool = False) -> pd.DataFrame
     panel["exchange"] = panel.ticker.str.rsplit(".", n=1).str[1]
     sec = xic_sectors().sort_values("as_of")
     panel = panel.sort_values("date")
-    panel = pd.merge_asof(panel, sec.rename(columns={"as_of": "date"}), on="date", by="ticker",
-                          allow_exact_matches=False, direction="backward")
+    if len(sec):
+        panel = pd.merge_asof(panel, sec.rename(columns={"as_of": "date"}), on="date", by="ticker",
+                              allow_exact_matches=False, direction="backward")
+    else:                                   # no point-in-time sector source (US)
+        panel["sector"] = pd.Series(np.nan, index=panel.index, dtype=object)
     buckets = sorted(c["costs_round_trip_bps"], key=lambda b: -b["min_dollar_volume"])
     panel["cost_bps"] = np.nan
     for b in reversed(buckets):

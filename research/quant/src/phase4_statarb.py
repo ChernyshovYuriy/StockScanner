@@ -238,7 +238,7 @@ def write_report(tab, curves, pair_series, results, n_registry, assign, check) -
       "than T+1?\n")
     W("## Method\n")
     W("- Residuals (`src/signals/residuals.py`), estimated from data up to T-1: M0 raw; M1 market (rolling 120-day "
-      "beta on the equal-weighted universe); M2 market + nearest sector ETF (11 Canadian sector ETFs, chosen by "
+      "beta on the equal-weighted universe); M2 market + nearest sector ETF (the market's 11 sector ETFs, chosen by "
       "trailing 252-day correlation, monthly); M3 5 PCA factors refitted monthly on 252 days.")
     W("- Signal s(L) = -(last L residuals summed) / (60-day residual vol x sqrt(L)), L = 1, 5.")
     W("- Statistic: daily Spearman rank IC with the outcome, Newey-West t. Economics: decile long-short "
