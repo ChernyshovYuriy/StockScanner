@@ -237,3 +237,61 @@ statistics: C5-41, the 5-day market+sector reversal (C4-18) has IC +0.049 in str
 (t=3.7, BH p=0.023, 4/4 years, liquid t=3.45), but its net result in stress is still -0.1
 bps/day (calm -14.1), so trading it only in stress is break-even at best: rejected on the
 pre-registered OOS economics. Registry cumulative 119. Next: Phase 6 (ML). Stop for review.
+
+## Phase 6: machine-learning signal discovery (2026-12-01)
+
+**Question.** Can a model that combines many weak price/volume features predict the
+cross-section of next returns out of sample, enough to survive costs, and does LightGBM beat
+a regularized linear model and a simple linear combination?
+
+**Data.** Phase 1 panel (in-sample, holdout guard on). Nothing from earlier phases was
+promoted, so the features are generic plus the earlier phases' raw signals:
+- per stock (known at the close of T): mom_1/5/20/60/252, 12-1 momentum, vol_20/60, log dollar
+  volume, volume_shock, dist_ma_50/200, overnight_ret, intraday_ret, cs_spread, down/up streak,
+  ret_z, gap_z, residual-reversal signals M1-M3 x L1/L5 (Phase 4 code);
+- per day (same for every stock): XIU return, EW 20-day market return, regime P(stressed)
+  (Phase 5, causal).
+Per-stock features are rank-normalized within each date to [-0.5, 0.5]; missing -> 0 (the
+date's median rank). Per-day features enter raw (only trees can use them, via interactions).
+
+**Targets.** Cross-sectionally demeaned `fwd_cc_1`, `fwd_cc_5`, `fwd_cc_20` (each day minus
+the day's universe mean): predicting which stocks beat the others, from close T+1.
+
+**Validation (no random CV).** Walk-forward, expanding: 14 semiannual test folds,
+2019-01..2025-11. Each fold trains on all earlier rows whose label window ends before the
+fold starts minus an embargo of 5 sessions (purging: label end = T+1+h). LightGBM uses early
+stopping on the last 10% of its training dates (same purge between that slice and the rest).
+Fixed hyperparameters, no tuning:
+- Ridge: alpha = 1000 on the rank features (all rows equal weight).
+- LightGBM: 31 leaves, learning rate 0.03, up to 1000 trees, min 2000 rows per leaf,
+  feature/bagging fraction 0.8, lambda_l2 = 10, seed fixed.
+- Linear combination baseline: each feature's sign from its training-period mean daily IC
+  with the target, equal weights on the signed rank features.
+
+**Candidates (registered before computing): 9 -> cumulative 128.**
+C6-01..03 linear combination (h = 1, 5, 20); C6-04..06 ridge; C6-07..09 LightGBM.
+Statistic: daily rank IC of the out-of-sample prediction with the raw `fwd_cc_h`, Newey-West
+t (5 lags; 10 for h = 5; 25 for h = 20). Economics: decile long-short and long-only, rebalanced
+every h sessions, turnover-based costs (Phase 4 code).
+
+**Promotion (all required).** BH q = 0.10 over the registry (128); |t| >= 3; same sign in
+>= 5 of the 7 out-of-sample years and both halves (2019-01..2022-05, 2022-06..2025-11);
+liquid sub-universe (>= $5M/day) IC same sign with |t| >= 2; long-short positive after costs.
+Also reported, not a criterion: whether ML beats the linear combination after costs.
+
+**Feature importance.** Permutation importance on the out-of-sample folds only, for h = 5
+(each feature shuffled within each date; drop in mean IC), ridge and LightGBM.
+
+**Kill.** Failing any criterion rejects; no feature, target or hyperparameter changes after
+results.
+
+**Output.** `reports/06_ml.md`, figures, registry rows C6-01..09.
+
+**Outcome (2026-12-01): 0 of 9 promoted** -> `reports/06_ml.md` (+ `06_ml_checks.md`).
+Out of sample 2019-2025 the models reach rank IC +0.013..+0.023 (best t 2.91, ridge h=1; 5-7 of
+7 years positive), the strongest of the program, but decile long-short spreads are only
+0.5-2.6 bps/day gross and negative after costs (best LightGBM h=20: -0.7 L/S, +0.3 long-only).
+Not significant after BH (p_bh >= 0.129). Diagnostics: portfolio code verified (oracle +395,
+random 0 bps/day); the models lean on low volatility, which ranks well (IC 0.028) but pays
+little (0.8 bps/day). 12-1 momentum alone (IC 0.023, 7.5 bps/day gross) was not a registered
+candidate: HYPOTHESIS only. Registry cumulative 128. Next: Phase 7. Stop for review.
