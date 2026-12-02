@@ -209,6 +209,10 @@ MACRO_ALERTS_PATH = OUT_PATH / "macro_alerts"
 # n=143) — same-day "buy at the tail's own close" showed no edge under any
 # config tested and is NOT what this sleeve trades (see
 # research/kangaroo_tail/KANGAROO_TAIL_VERIFICATION_FINDINGS.md).
+# NOT CONFIRMED (2026-12-02, research/kangaroo_tail/PLAN.md): that result
+# assumed no costs and exact fills. Re-tested on survivorship-free EODHD data
+# 2012-2026 with gap fills, liquidity costs and dividends it is ~0 per trade
+# and the book trails XIU in every period. Paper record only.
 KANGAROO_DB_PATH = DATA_PATH / "kangaroo.db"
 KANGAROO_INITIAL_CAPITAL = 10_000.0
 

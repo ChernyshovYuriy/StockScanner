@@ -1,5 +1,10 @@
 # Kangaroo Tail — Phase 2 Verification Findings (2026-09-11)
 
+> **2026-12-02: the Part 2 edge is NOT confirmed.** It assumed no costs and fills exactly at the
+> trigger/stop/target. The pre-registered re-test on survivorship-free EODHD data 2012-2026 (PLAN.md in this
+> folder), with gap fills, liquidity costs and dividends, fails in all three periods: about zero per trade, and
+> the live sizing as a book trails XIU. The original number does reproduce under its own assumptions.
+
 ## Question
 
 Does the bullish Kangaroo Tail pattern (detector.py) predict an above-normal

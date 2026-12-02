@@ -19,7 +19,8 @@ class TailConfig:
     edge for the ENTRY MECHANIC these defaults are meant to be traded with:
     wait for price to trade through the tail's own high (a pending
     breakout/buy-stop), stop at the tail's low, target a multiple of that
-    risk. Same-day "buy at the tail's own close" entry showed no edge under
+    risk. NOT CONFIRMED 2026-12-02 (PLAN.md): with costs and realistic fills
+    on survivorship-free data it is about zero per trade. Same-day "buy at the tail's own close" entry showed no edge under
     any config tested and should not be used live (see kangaroo_buy.py).
 
     lookback            -- bars strictly before the candidate bar used to

@@ -37,8 +37,10 @@
       {{ "%g"|format(rr_target) }}× that risk above the entry; otherwise sold after
       {{ max_hold_days }} trading days. Up to {{ max_positions }} positions, risking
       {{ "%g"|format(risk_pct) }}% of the account on each.</p>
-    <p class="caveat">In a 4-year walk-forward backtest this breakout entry showed a modest edge
-      (56.6% winners, average +0.25R, p=0.033, 143 trades); buying at the tail day's close showed none.</p>
+    <p class="caveat">A 2026-09 backtest (2022-26, no costs, fills exactly at the trigger, stop and target)
+      showed a modest edge (56.6% winners, average +0.25R). A 2026-12 re-test on 2012-26 data that includes
+      companies that stopped trading, with costs, dividends and realistic fills, found none: about 0% a trade,
+      and as a book it lost money while XIU rose. Kept as a paper record only.</p>
   </div>
 
   {# Rendered first without live prices (deferred) so the page opens at once;
