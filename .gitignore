@@ -32,3 +32,4 @@ research/quant/data/
 
 # EODHD-derived trade-level prices (licensed data, keep local)
 reports/minervini/eodhd_trades.csv
+reports/kangaroo_tail/eodhd_trades.csv
