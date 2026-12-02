@@ -93,3 +93,17 @@ grows faster than XIU.TO total return (EODHD adjusted_close) over the period.
 **What follows.** Nothing changes in the live scan by itself. If R2 fails, I propose replacing the
 email footer's odds with R2's. If R3 passes where R2 fails, I propose the $5M floor for the scan.
 The owner decides both.
+- **Re-test result (2026-12-01, `eodhd_retest.py`): fails, R2 and R3.** 1,312 names were ever eligible since 2010; 549 of
+  them stopped trading. Book a year A / B / C, against XIU with dividends 7.1 / 11.4 / 21.0%:
+  | run | trades A/B/C | net a trade A / B / C | book A / B / C |
+  |---|---|---|---|
+  | original (Yahoo survivors, flat 0.5%) | | | 13.6 / 8.4 / 21.7% |
+  | R1s EODHD survivors, flat 0.5% | 520 / 354 / 337 | +1.5 / +1.1 / +3.1% | 11.4 / 13.6 / 18.9% |
+  | R1 EODHD all names, flat 0.5% | 755 / 477 / 387 | +1.1 / +0.8 / +2.7% | 4.4 / 10.8 / 17.5% |
+  | **R2 all names, tiered costs** | 755 / 477 / 387 | +1.0 / +0.8 / +2.7% (intervals include 0) | **3.9 / 10.6 / 17.3%** |
+  | **R3 R2 with >= $5M dollar volume** | 394 / 295 / 251 | +1.6 / +1.1 / +2.5% (include 0) | **7.8 / 11.3 / 9.2%** |
+  Excess over same-day template peers is about zero in every run (+0.1 / +0.5 / -0.0% in R2). Tiered costs average
+  0.55% a round trip, about the flat 0.5%: costs were not the problem; survivorship was (it added 7 / 3 / 1.4 points
+  a year to the book). With the names that later died included, the method trails XIU with dividends in every
+  period, and the $5M floor does not rescue it. Trade-level file `reports/minervini/eodhd_trades.csv` is kept local
+  (gitignored: EODHD prices).

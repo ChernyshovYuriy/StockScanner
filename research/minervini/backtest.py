@@ -46,6 +46,7 @@ class Study:
         rel = self.m.last.div(x, axis=0)
         self.rel_high = rel >= rel.rolling(252).max()
         self.eps = {t: g for t, g in earnings.dropna(subset=["eps_rep"]).groupby("ticker")} if earnings is not None else {}
+        self.cost = None          # optional (ticker, signal day, entry, stop) -> round-trip cost; None = COST
 
     def growth(self, t: str, day: pd.Timestamp) -> Optional[bool]:
         """Latest reported quarter's EPS up at least 25% on the year before; None if not known."""
@@ -69,8 +70,9 @@ class Study:
             for x in mm.find_trades(self.a[t], self.ok[t], kind, how, setups=self.setups[t]):
                 i = self.idx[t]
                 day = i[x["t"]]
+                c = COST if self.cost is None else self.cost(t, day, x["entry"], x["stop"])
                 rows.append({"ticker": t, "signal": day, "entry_date": i[x["k"]], "exit_date": i[x["end"]], "entry": x["entry"], "stop": x["stop"],
-                             "pivot": x["pivot"], "gross": x["ret"], "net": x["ret"] - COST, "r": (x["ret"] - COST) / (1 - x["stop"] / x["entry"]),
+                             "pivot": x["pivot"], "gross": x["ret"], "net": x["ret"] - c, "r": (x["ret"] - c) / (1 - x["stop"] / x["entry"]), "cost": c,
                              "bars": x["bars"], "why": x["why"], "legs": [(i[j], f, p) for j, f, p in x["legs"]],
                              "rank": self.rank.at[day, t], "market": bool(self.market.get(day, False)), "rel_high": bool(self.rel_high.at[day, t]),
                              "k": x["k"], "before": i[x["k"] - 1]})
@@ -91,7 +93,7 @@ class Study:
                         price = self.a[t]["Open"][k]
                         x = mm.leave(self.a[t], k, price, price * e.stop / e.entry, how)
                         if x:
-                            p.append(x["ret"] - COST)
+                            p.append(x["ret"] - (COST if self.cost is None else self.cost(t, day, price, price * e.stop / e.entry)))
             out.append(np.mean(p) if p else np.nan)
         return tr.assign(peer=out)
 
@@ -111,17 +113,18 @@ def portfolio(tr: pd.DataFrame, m: bt.Market, start: str, end: str) -> Dict[str,
             if len(held) >= SLOTS or e.ticker in held:
                 continue
             risk = 1 - e.stop / e.entry
-            value = min(before * RISK / risk, before * MAX_WEIGHT, cash / (1 + COST / 2))
+            c = getattr(e, "cost", COST)
+            value = min(before * RISK / risk, before * MAX_WEIGHT, cash / (1 + c / 2))
             if value <= before * 0.01:
                 continue
-            cash -= value * (1 + COST / 2)
-            held[e.ticker] = {"n": value / e.entry, "full": value / e.entry, "legs": list(e.legs), "entry": e.entry, "seen": None}
+            cash -= value * (1 + c / 2)
+            held[e.ticker] = {"n": value / e.entry, "full": value / e.entry, "legs": list(e.legs), "entry": e.entry, "seen": None, "cost": c}
             taken += 1
         for t in list(held):
             h = held[t]
             while h["legs"] and h["legs"][0][0] <= d:
                 _, f, p = h["legs"].pop(0)
-                cash += h["full"] * f * p * (1 - COST / 2)
+                cash += h["full"] * f * p * (1 - h["cost"] / 2)
                 h["n"] -= h["full"] * f
             h["seen"] = d
             if not h["legs"]:

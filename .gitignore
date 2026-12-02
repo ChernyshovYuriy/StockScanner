@@ -29,3 +29,6 @@ data/press_release_archive.db
 data/from_pi/
 data/local_backup_2026-10-27/
 research/quant/data/
+
+# EODHD-derived trade-level prices (licensed data, keep local)
+reports/minervini/eodhd_trades.csv
