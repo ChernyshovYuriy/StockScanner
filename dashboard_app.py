@@ -80,7 +80,7 @@ from news_watchlist_dashboard_data import (
     build_news_watchlist_state, build_quote_link, fetch_ticker_volume, fetch_volumes,
     format_volume_compact, invalidate_news_watchlist_cache,
 )
-from minervini_dashboard_data import build_minervini_state
+from minervini_dashboard_data import add_live, build_minervini_state, live_tickers
 from rbc_dashboard_data import ACTION_GROUPS as RBC_ACTION_GROUPS
 from rbc_dashboard_data import TAG_FILTERS as RBC_TAG_FILTERS
 from rbc_dashboard_data import build_rbc_state
@@ -475,7 +475,13 @@ def create_app() -> Flask:
             state = {"rows": [], "session": None}
             error = "Database temporarily unavailable — retrying on next refresh."
 
-        return render_template("minervini.html", rows=state["rows"], session=state["session"], error=error)
+        # Between the open and tonight's scan, the stored table renders at
+        # once and dashboard.js swaps in the one with today's prices.
+        deferred = bool(live_tickers(state)) and _deferred()
+        if not deferred:
+            state = add_live(state)
+        return render_template("minervini.html", rows=state["rows"], session=state["session"], error=error,
+                               deferred=deferred, live_at=state.get("live_at"))
 
     @app.post("/scanner/refresh")
     def scanner_refresh():

@@ -6,6 +6,11 @@ Read-only assembly of this week's Minervini setups for the dashboard's
 the other *_dashboard_data.py modules: its OWN read-only sqlite3 connection,
 never research/minervini/scan.py's connect(). A setup is shown for five
 sessions after its signal, then it leaves the tab.
+
+The stored statuses are as of the last evening scan. Between scans,
+add_live() overlays today's intraday prices (one batched 5-min Yahoo read
+via dashboard_market_data) on the setups still in play, with provisional
+statuses that tonight's scan confirms or corrects.
 """
 from __future__ import annotations
 
@@ -14,7 +19,9 @@ from datetime import date
 from typing import Dict, List, Optional
 
 from config import MINERVINI_DB_PATH
-from time_utils import previous_trading_day
+import dashboard_market_data as dmd
+from market_data import TodayBar
+from time_utils import last_trading_day_on_or_before, market_now, previous_trading_day
 
 SHOW_SESSIONS = 5
 
@@ -61,3 +68,69 @@ def build_minervini_state() -> Dict:
     finally:
         conn.close()
     return {"rows": [describe(dict(r)) for r in rows], "session": session}
+
+
+# live state -> (words, badge); "(today)" marks a status the evening scan has not confirmed yet
+LIVE_STATES = {
+    "bought": ("Entry hit today", "badge-mild_bullish"),
+    "target": ("Take profit hit today", "badge-bullish"),
+    "stopped": ("Loss point hit today", "badge-bearish"),
+    "ran": ("Opened too high today", "badge-no_data"),
+}
+
+
+def live_tickers(state: Dict) -> List[str]:
+    """Tickers whose status today's prices can still change: an order still
+    good today, or a bought setup -- and only between the session's open and
+    the evening scan of it."""
+    now = market_now()
+    today = now.date()
+    if (last_trading_day_on_or_before(today) != today or (now.hour, now.minute) < (9, 30)
+            or (state["session"] or "") >= today.isoformat()):
+        return []
+    return [r["ticker"] for r in state["rows"]
+            if (r["state"] == "waiting" and (r["expires"] or "") >= today.isoformat()) or r["state"] == "bought"]
+
+
+def live_row(r: Dict, bar: TodayBar) -> Dict:
+    """r with today's intraday prices: last, to entry, result and a provisional status.
+    Today's open is not in the snapshot, so "opened too high" is only certain when the
+    whole session traded above the limit, and a fill is assumed at the entry price."""
+    out = {**r, "last": bar.close, "live": True}
+    state = None
+    if r["state"] == "waiting":
+        if bar.low > r["limit"]:
+            state = "ran"
+        elif bar.high > r["pivot"]:
+            state, entry = "bought", r["pivot"]
+            out.update(entry=entry, buy=entry, distance_pct=None, result_pct=(bar.close / entry - 1) * 100)
+        else:
+            out["distance_pct"] = (r["pivot"] / bar.close - 1) * 100
+    if r["state"] == "bought" or state == "bought":
+        entry = out["buy"]
+        if bar.low <= r["stop"]:
+            state, done = "stopped", r["stop"]
+        elif bar.high >= r["target"]:
+            state, done = "target", r["target"]
+        else:
+            done = bar.close
+        out["result_pct"] = (done / entry - 1) * 100
+    if state is not None and (state, r["state"]) != ("bought", "bought"):
+        out["words"], out["badge"] = LIVE_STATES[state]
+        out["state_date"] = None
+    return out
+
+
+def add_live(state: Dict) -> Dict:
+    """state with today's intraday prices on the setups still in play (see live_tickers);
+    "live_at" is the time of the read, or None when nothing was read."""
+    tickers = live_tickers(state)
+    if not tickers:
+        return {**state, "live_at": None}
+    dmd.prefetch({}, intraday=tickers)
+    now = market_now()
+    rows = []
+    for r in state["rows"]:
+        bar = dmd.intraday_snapshot(r["ticker"]) if r["ticker"] in tickers else None
+        rows.append(live_row(r, bar) if bar is not None else r)
+    return {**state, "rows": rows, "live_at": now.strftime("%H:%M")}

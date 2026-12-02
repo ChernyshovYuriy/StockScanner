@@ -333,3 +333,67 @@ def test_tab_numbers(state, entry, last, result, distance):
 
 def test_every_state_has_words():
     assert set(dash.STATES) == set(scan.STATES)
+
+
+# ── Live prices on the tab ───────────────────────────────────────────────────
+
+from market_data import TodayBar  # noqa: E402
+from time_utils import TSX_TZ, set_backtest_clock  # noqa: E402
+
+
+def _row(state="waiting", entry=None, last=98.):
+    return dash.describe({"ticker": "T.TO", "signal": "2026-11-25", "expires": "2026-12-02", "state": state, "state_date": None,
+                          "entry": entry, "pivot": 100., "stop": 95., "target": 120., "last": last})
+
+
+@pytest.fixture
+def live_clock():
+    yield lambda s: set_backtest_clock(datetime.fromisoformat(s).replace(tzinfo=TSX_TZ))
+    set_backtest_clock(None)
+
+
+def test_live_waiting_below_the_entry():
+    r = dash.live_row(_row(), TodayBar(low=97., close=99., high=99.5, source="5m"))
+    assert r["words"] == "Waiting for entry" and r["last"] == 99. and r["live"]
+    assert r["distance_pct"] == pytest.approx(100 / 99 * 100 - 100)
+
+
+def test_live_entry_crossed_today():
+    r = dash.live_row(_row(), TodayBar(low=97., close=101., high=101.5, source="5m"))
+    assert r["words"] == "Entry hit today" and r["buy"] == 100. and r["distance_pct"] is None
+    assert r["result_pct"] == pytest.approx(1.)
+
+
+@pytest.mark.parametrize("bar,words,result", [
+    (TodayBar(low=94., close=96., high=101., source="5m"), "Loss point hit today", -5.),
+    (TodayBar(low=110., close=119., high=121., source="5m"), "Take profit hit today", 20.),
+    (TodayBar(low=101., close=104., high=105., source="5m"), "Entry hit", 4.)])
+def test_live_bought(bar, words, result):
+    r = dash.live_row(_row("bought", entry=100., last=102.), bar)
+    assert r["words"] == words and r["result_pct"] == pytest.approx(result)
+
+
+def test_live_opened_too_high_only_when_certain():
+    assert dash.live_row(_row(), TodayBar(low=106., close=107., high=108., source="5m"))["words"] == "Opened too high today"
+
+
+@pytest.mark.parametrize("now,session,expected", [
+    ("2026-12-02T11:00:00", "2026-12-01", ["T.TO", "B.TO"]),   # mid-session, before tonight's scan
+    ("2026-12-02T09:00:00", "2026-12-01", []),                 # before the open
+    ("2026-12-02T19:00:00", "2026-12-02", []),                 # tonight's scan is in
+    ("2026-12-05T11:00:00", "2026-12-04", []),                 # Saturday
+    ("2026-12-03T11:00:00", "2026-12-02", ["B.TO"])])          # the order expired yesterday
+def test_live_tickers(live_clock, now, session, expected):
+    live_clock(now)
+    rows = [_row(), {**_row("bought", entry=100.), "ticker": "B.TO"}, {**_row("expired"), "ticker": "X.TO"}]
+    assert dash.live_tickers({"rows": rows, "session": session}) == expected
+
+
+def test_add_live_reads_only_the_setups_in_play(live_clock, monkeypatch):
+    live_clock("2026-12-02T11:00:00")
+    asked = []
+    monkeypatch.setattr(dash.dmd, "prefetch", lambda daily, intraday: asked.extend(intraday))
+    monkeypatch.setattr(dash.dmd, "intraday_snapshot", lambda t: TodayBar(low=97., close=101., high=101.5, source="5m"))
+    s = dash.add_live({"rows": [_row(), {**_row("expired"), "ticker": "X.TO"}], "session": "2026-12-01"})
+    assert asked == ["T.TO"] and s["live_at"] == "11:00"
+    assert [r["words"] for r in s["rows"]] == ["Entry hit today", "Not reached in a week"]

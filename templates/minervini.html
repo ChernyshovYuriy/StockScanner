@@ -17,12 +17,21 @@
 
   <p class="banner banner-info">
     Strong-trend Canadian stocks resting within 3% of their entry price, shown for the five sessions after they were found.
-    Prices are the last close, updated each weekday evening. In the past 30% of the entries won (+19.0% on average) and 70% lost
+    Statuses come from each weekday evening's scan; during the day the tab adds today's live prices. In the past 30% of the entries won (+19.0% on average) and 70% lost
     (−5.8%); as a portfolio 4.4% a year against 10.9% for XIU with its dividends. Nothing here places an order.
   </p>
 
   <p class="stat">{% if session %}Last scan: {{ session }}{% else %}Not scanned yet{% endif %}</p>
 
+  {# Rendered first from the last scan so the page opens at once; while today's
+     prices matter, dashboard.js fetches ?partial=1 and swaps in this section. #}
+  <div id="live-section"{% if deferred %} data-live-src="{{ request.path }}?partial=1"{% endif %}>
+  {% if deferred %}
+    <p class="live-loading">Loading live prices…</p>
+  {% elif live_at %}
+    <p class="stat">Live prices at {{ live_at }} ET. A status marked "today" is provisional until tonight's scan
+      (it assumes a fill at the entry price; the open is not known until then).</p>
+  {% endif %}
   {% if not rows %}
     <p>No setups this week.</p>
   {% else %}
@@ -38,7 +47,7 @@
         <th title="Do not buy if it opens above this">Not above</th>
         <th title="Sell if the price falls to this">Loss point</th>
         <th title="Sell at this price">Take profit</th>
-        <th title="Last close">Last</th>
+        <th title="Last close, or today's live price (•)">Last</th>
         <th title="How far the entry is above the last close">To entry</th>
         <th title="Since the entry, before costs: at the last close, or at the exit">Result</th>
         <th title="12-month strength against the other stocks">Rank</th>
@@ -56,7 +65,7 @@
         <td>{{ '%.2f' | format(r.limit) }}</td>
         <td class="mv-loss">{{ '%.2f' | format(r.stop) }} ({{ '%+.1f' | format(r.risk_pct) }}%)</td>
         <td class="mv-profit">{{ '%.2f' | format(r.target) }}</td>
-        <td>{{ '%.2f' | format(r.last) if r.last is not none else '—' }}</td>
+        <td{% if r.live %} title="Live, today"{% endif %}>{{ '%.2f' | format(r.last) if r.last is not none else '—' }}{% if r.live %} •{% endif %}</td>
         <td>{{ '%+.1f%%' | format(r.distance_pct) if r.distance_pct is not none else '—' }}</td>
         <td class="{{ 'mv-profit' if r.result_pct is not none and r.result_pct > 0 else 'mv-loss' if r.result_pct is not none else '' }}">{{ '%+.1f%%' | format(r.result_pct) if r.result_pct is not none else '—' }}</td>
         <td>{{ '%.0f' | format((r.rank or 0) * 100) }}</td>
@@ -67,4 +76,5 @@
   </table>
   </div>
   {% endif %}
+  </div>
 {% endblock %}

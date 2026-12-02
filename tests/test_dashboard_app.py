@@ -768,3 +768,20 @@ def test_minervini_page_survives_a_locked_database(client, monkeypatch):
     monkeypatch.setattr("dashboard_app.build_minervini_state", boom)
     resp = client.get("/minervini")
     assert resp.status_code == 200 and b"temporarily unavailable" in resp.data
+
+
+def test_minervini_page_defers_then_adds_live_prices(client, monkeypatch):
+    from minervini_dashboard_data import describe
+    row = describe({"ticker": "ACO-X.TO", "signal": "2026-11-25", "expires": "2026-12-02", "pivot": 90.01, "stop": 86.45,
+                    "target": 108.01, "last": 89.44, "rank": 0.95, "rest": 9, "state": "waiting", "state_date": None, "entry": None})
+    monkeypatch.setattr("dashboard_app.build_minervini_state", lambda: {"rows": [row], "session": "2026-12-01"})
+    monkeypatch.setattr("dashboard_app.live_tickers", lambda state: ["ACO-X.TO"])
+    monkeypatch.setattr("dashboard_app.add_live", lambda state: {**state, "rows": [{**row, "words": "Entry hit today", "live": True}],
+                                                                  "live_at": "11:00"})
+
+    first = client.get("/minervini").data.decode()
+    assert 'data-live-src="/minervini?partial=1"' in first and "Loading live prices" in first
+    assert "Waiting for entry" in first
+
+    live = client.get("/minervini?partial=1").data.decode()
+    assert "data-live-src" not in live and "Live prices at 11:00 ET" in live and "Entry hit today" in live
