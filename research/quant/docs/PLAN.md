@@ -623,3 +623,11 @@ ETFs, most starting 2007-2011, and 14 equity-sector ETFs are highly correlated (
 risk rule limits that). ETF returns include the funds' fees and, for commodity ETFs, futures
 roll costs, which is realistic for this holder. The Phase 10 quality check looked at these series
 but no trend statistic was computed on them before this registration.
+
+### Phase 11 outcome (2026-12-01)
+
+0/3 pass. Net excess over cash 2008-2025: -2.7%/yr (t -1.5) long/short 1-3-12m, +0.8%/yr (t 0.6)
+long-only, +0.0%/yr (t 0.0) 12-month; trading costs 1.2-3.1%/yr against a gross edge near zero.
+The 60/40 XIU mix passed for two variants, but a post-hoc check shows that is the US-dollar
+exposure (plain USD cash mixes better, Sharpe 0.96 vs 0.81-0.91); in USD terms trend adds
+nothing over Treasuries. Report: `reports/11_trend.md`.
