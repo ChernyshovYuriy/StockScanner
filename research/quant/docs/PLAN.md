@@ -566,3 +566,60 @@ Stage 1: 31/512 survivors (low volatility / lottery family dominant). Stage 2: o
 LightGBM models were strong in the US (t 5.1/4.8) but failed in Canada 2022-2025. Stage 3: the
 confirmed composite (most liquid stocks) earns +0.85 bps/day vs XIU (t 1.3) and -0.85 vs SPY
 (t -1.5): fails. US holdout unused. Report: `reports/10_mining.md`.
+
+## Phase 11 (pre-registered 2026-12-01): cross-asset trend on ETFs, as a diversifier next to XIU
+
+**Question.** Does time-series trend following across asset classes (the documented core of
+early Renaissance and of managed futures: Moskowitz, Ooi & Pedersen 2012; Hurst, Ooi & Pedersen
+2017), run on liquid US-listed ETFs with retail costs, earn a positive return after costs, and
+does adding it to XIU improve XIU's risk-adjusted return? Success is judged as a diversifier, not
+as beating XIU outright.
+
+**Data.** The 48 tradeable ETFs that passed the Phase 10 quality check (VIX.INDX is an index, not
+tradeable, and is excluded), daily `adjusted_close` from `data/eodhd_xasset.duckdb`; XIU.TO from
+`data/eodhd_canada.duckdb`; SPY from `data/eodhd_us.duckdb`. No new downloads. An ETF enters once
+it has 260 sessions of history. Groups (equal risk per group): commodities (GLD SLV PPLT USO UNG
+URA DBA DBC GDX SIL XME COPX LIT OIH), rates and credit (TLT IEF SHY TIP LQD HYG), currencies
+(UUP FXC FXE FXY FXA), equity regions and styles (EEM EFA EWC EWJ FXI IWM QQQ MTUM USMV IWD
+IWF), sectors (XLE XLB XLF XLK XLU XLV XLY XLP XLI KRE SMH XBI).
+
+**Rules (fixed in advance, no parameter search).** Decided at the last close of each month T,
+traded at the close of the next session, held to the next month end.
+- Signal per ETF: s = mean of sign(return over 21, 63, 252 sessions), in [-1, 1].
+- Risk scaling: weight = s x (1 / its 60-session volatility), each group's weights scaled so
+  every group (with any ETF in it) has the same sum of |risk|; the whole book then scaled so its
+  ex-ante volatility (60-session covariance) is 10% a year, gross exposure capped at 2x capital.
+- Variants (Holm across 3):
+  - T11-01 long/short (primary).
+  - T11-02 long-only: negative signals are 0 (that capital sits in cash), gross cap 1x.
+  - T11-03 12-month sign only (s = sign(252-session return)), long/short.
+
+**Costs and financing (USD).** Trading cost one-way 5 bps for ETFs with trailing 60-session median
+dollar volume >= $100M, 15 bps otherwise, plus 5 bps per 1% of ADV traded (book size $1M).
+Cash earns the 1-3y Treasury rate proxied by SHY's daily total return; borrowed capital (long
+exposure above 1x capital) pays that rate + 1% a year; short positions pay 1% a year borrow and
+their proceeds earn nothing.
+
+**Period.** 2008-01-02..2025-11-28 (first full year with 252-session signals). Halves: 2008-2016 and
+2017-2025-11. Post-publication check: 2013-2025-11. The 2025-12-01..2026-11-30 year is reported
+separately as a holdout (one year cannot reach t >= 2 at 10% vol; reported, not decisive).
+
+**Pass (each variant, all of):**
+1. Net return over cash (SHY) > 0 with Newey-West t >= 2 (21 lags, daily) over 2008-01..2025-11,
+   one-sided Holm-adjusted p < 0.05 across the 3 variants.
+2. Net excess over cash > 0 in both halves and in 2013-2025-11.
+3. Diversifier test, monthly, in CAD (strategy USD returns converted with FXC): a 60% XIU / 40%
+   strategy mix rebalanced monthly has a higher Sharpe than XIU alone over 2008-01..2025-11,
+   one-sided p < 0.05 by stationary block bootstrap (mean block 6 months, 10,000 draws).
+   Also reported, not decisive: correlation with XIU and with SPY; mix drawdown vs XIU's;
+   behaviour in 2008, 2020 and 2022.
+
+**Registry.** C11-01..03 in `registry/candidates.csv` (the test is on US-listed ETFs for a Canadian
+holder, so it is recorded in the Canadian registry only).
+
+**Known weaknesses, stated in advance.** Trend following is a published, well-known strategy; its
+literature reports weaker results after about 2012, so a pass would likely be modest. Only 48
+ETFs, most starting 2007-2011, and 14 equity-sector ETFs are highly correlated (the group-equal
+risk rule limits that). ETF returns include the funds' fees and, for commodity ETFs, futures
+roll costs, which is realistic for this holder. The Phase 10 quality check looked at these series
+but no trend statistic was computed on them before this registration.
