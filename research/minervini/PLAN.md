@@ -107,3 +107,19 @@ The owner decides both.
   a year to the book). With the names that later died included, the method trails XIU with dividends in every
   period, and the $5M floor does not rescue it. Trade-level file `reports/minervini/eodhd_trades.csv` is kept local
   (gitignored: EODHD prices).
+- **Correction, same day: dividends.** Prices are not dividend-adjusted and the runs above credited no dividends, so a
+  special distribution read as a crash (FEC.TO 2026-06-24: $8.34 paid, -49% recorded; the Yahoo test had the same blind
+  spot). `credit()` now adds dividends paid while held (627 trades, +0.38% a trade on average; peers still get none,
+  which favours the method). Corrected, verdict unchanged (**fails**, R2 and R3), but the books are higher:
+  | run | net a trade A / B / C | book A / B / C (XIU with dividends 7.1 / 11.4 / 21.0%) |
+  |---|---|---|
+  | R1s survivors, flat | +1.9 / +1.4 / +3.5% | 12.9 / 15.4 / 23.7% |
+  | R1 all names, flat | +1.4 / +1.2 / +3.1% | 6.0 / 13.4 / 22.8% |
+  | **R2 all names, tiered** | +1.3 / +1.2 / +3.1% (B's interval includes 0) | **5.4 / 13.2 / 22.6%** |
+  | **R3 >= $5M** | +1.9 / +1.4 / +2.7% (B, C include 0) | **9.1 / 12.5 / 10.6%** |
+  R2's book beats XIU with dividends in B and C, but per-trade net in B and the excess over peers in B and C are not
+  above zero, so it fails the rule. Survivorship still adds 7 / 2 / 1 points a year.
+- **The emailed one-week order on the same data (`eodhd_retest.py week`, 2012-11..2026-11):** 3,672 emails, 51% bought,
+  30% won, +19.0% / -5.8%, +1.58% a trade (+0.62..+2.54%), winners a median 43 sessions; book 4.4% a year (max drawdown
+  -28%) against XIU 7.8% price, 10.9% with dividends (A 1.9 / B 7.7 / C 7.1%). Owner decision 2026-12-01: the email
+  footer and the /minervini banner now quote these numbers instead of the survivors-only ones.

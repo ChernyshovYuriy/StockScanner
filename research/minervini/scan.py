@@ -29,10 +29,11 @@ DB = ROOT / MINERVINI_DB_PATH
 SUBJECT = "Minervini candidates"
 KEEP_SESSIONS = 30                 # a pivot emailed within this many sessions is not emailed again
 
-RECORD = """Past record of exactly this (2012-2026, after 0.5% costs, only companies that still exist): half of the
-emailed setups were bought within the week; 30% of those won, average +19.4% / -6.1%, +1.5% a trade, typically
-about two months for a winner. As a portfolio 8.1% a year, about the same as XIU without its dividends: it
-did not prove better than the index. Not advice. Check news and earnings dates yourself."""
+RECORD = """Past record of exactly this (2012-2026, every Canadian listed company including those that later
+stopped trading, costs by liquidity, dividends counted): half of the emailed setups were bought within the week;
+30% of those won, average +19.0% / -5.8%, +1.6% a trade, typically about two months for a winner. As a portfolio
+4.4% a year, against 10.9% for XIU with its dividends: it did worse than the index. Not advice. Check news and
+earnings dates yourself."""
 
 
 class NotNow(RuntimeError):
