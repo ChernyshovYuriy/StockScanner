@@ -60,3 +60,36 @@ the portfolio grows faster than XIU.TO (price) over the period. All 20 and all f
   -6.6%, +1.82% a trade (+0.59..+3.00), winners take a median 39 sessions, losers 14; over same-day trend-template names +0.58%
   (-0.05..+1.23); book 11.9% a year (max drawdown -25%), XIU price 7.8% (-36%; about 11% with dividends), equal-weight survivors
   10.8%. Shorter profit taking is worse: +10% 5.6% a year, 2R 5.6%, one month 6.2%, one month or +10% 6.8%.
+
+## Re-test on survivorship-free data (pre-registered 2026-12-01, before any result)
+
+Why: the test above used 513 names that still trade (Yahoo keeps no delisted names), a flat 0.5% round
+trip, and XIU's price without dividends. The quant program (research/quant) has since built a clean
+EODHD Canada database with every listed name since 2008, including about 4,700 that stopped trading.
+Rules are NOT changed: the chosen stop entry, all sold at +20%, the 8% stop cap, the portfolio
+(1% risk, 12.5% cap, 8 slots, strongest rank first), periods A/B/C, peers, the 13-week block interval.
+
+**Data.** `research/quant/data/derived/bars.parquet` (EODHD, clean layer), classes common and
+trust_unit, CAD, not a duplicate history, not foreign_mixed (the quant universe's class rules).
+Prices split-adjusted, not dividend-adjusted (OHLC x split_adj_close / close; volume / that factor).
+Quarantined bars (suspect spikes, 0.1%) are dropped. A name that stops trading is sold at its last
+close (bankruptcy near zero, takeover at the deal price), as the method code already does at a data end.
+Eligibility as before ($1M 20-day average dollar volume, 252 sessions) except the $1 price floor is
+on the as-traded close (split-adjusted prices of later reverse-split pennies would otherwise pass).
+
+**Runs (all reported).**
+- R1: EODHD, flat 0.5% cost, XIU price: the data change alone.
+- R1s: R1 on names still trading at 2026-11-30 only: survivorship measured inside one source.
+- **R2 (decisive):** EODHD, all names, cost by the signal day's 60-day median dollar volume:
+  0.15% round trip >= $20M, 0.30% $5-20M, 0.75% below $5M, plus 5 bps per side per 1% of that
+  volume traded, on a $100k book (position = min(1% / risk, 12.5%) of it). Peers pay their own tier.
+- **R3 (decisive, one variant):** R2 taking only setups whose 20-day average dollar volume at the
+  signal is >= $5M (rank still computed among $1M-eligible names).
+
+**Pass (R2 and R3 separately), as before but against XIU with dividends:** in B and in C, mean net
+per trade > 0 with its 95% interval above zero; the same for the excess over peers; and the book
+grows faster than XIU.TO total return (EODHD adjusted_close) over the period.
+
+**What follows.** Nothing changes in the live scan by itself. If R2 fails, I propose replacing the
+email footer's odds with R2's. If R3 passes where R2 fails, I propose the $5M floor for the scan.
+The owner decides both.
