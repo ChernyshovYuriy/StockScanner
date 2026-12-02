@@ -558,3 +558,11 @@ registries.
 **Known weaknesses, stated in advance.** Canada 2017-2025 was used by Phases 3-9 (on far fewer
 features); the 2022-2025 validation window was part of that, so the US confirmation is the
 cleaner test. About 294 Canadian names a day makes single-feature ICs noisy.
+
+### Phase 10 outcome (2026-12-01)
+
+Stage 1: 31/512 survivors (low volatility / lottery family dominant). Stage 2: only illiquidity
+(Amihud 20/60, 5 days) confirmed in both markets; low-vol faded in Canada after 2021; the frozen
+LightGBM models were strong in the US (t 5.1/4.8) but failed in Canada 2022-2025. Stage 3: the
+confirmed composite (most liquid stocks) earns +0.85 bps/day vs XIU (t 1.3) and -0.85 vs SPY
+(t -1.5): fails. US holdout unused. Report: `reports/10_mining.md`.
