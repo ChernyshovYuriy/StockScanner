@@ -123,3 +123,16 @@ The owner decides both.
   30% won, +19.0% / -5.8%, +1.58% a trade (+0.62..+2.54%), winners a median 43 sessions; book 4.4% a year (max drawdown
   -28%) against XIU 7.8% price, 10.9% with dividends (A 1.9 / B 7.7 / C 7.1%). Owner decision 2026-12-01: the email
   footer and the /minervini banner now quote these numbers instead of the survivors-only ones.
+- **Holding time and brackets (2026-12-01, descriptive, owner's questions; EODHD, all names, 2,650 triggered entries
+  2011-2026, first trigger per pivot, no portfolio limit).**
+  - `hold_study.py`, fixed holds after costs: same-day close -0.25% a trade (36% gained), 1 day -0.11%, 2 days -0.02%,
+    5 days +0.16%, 10 days +0.51% (+0.05% vs XIU with dividends), 60 days +2.58% (+0.63% vs XIU, beat it 48%). The
+    method's stop makes every hold equal or worse. Short holds lose in nearly every year.
+  - `peak_study.py`, day of the highest close within 10 sessions: never above the entry 11.7%, entry day 9.4%, days
+    1-9 5.5-9.0% each, still rising at day 10 18.4%. 46% close below the entry on the entry day and 72% have a down
+    close by day 1, but most of those go higher later; early peakers (days 0-2) end day 10 at -2..-6%.
+  - `bracket_study.py`, stop/target within 10 sessions (bounds: entry-day low counts / not): -1% / +5% averages
+    -1.07% / -0.06% a trade (68-88% stopped). Tighter stops are always worse; the best cell, -8% / +20%, is +0.28..+0.32%
+    with intervals including zero, about holding 10 days. No bracket shows an edge.
+  - Intraday check: EODHD intraday (5m/1h from Oct 2020) returned HTTP 403 for AIF.TO 2020-10-22: not in the current
+    plan. Owner leaning: 15-minute bars (built from 5m) if intraday is ever added.
