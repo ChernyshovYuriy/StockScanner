@@ -141,7 +141,7 @@
       {% for h in picks %}
         <tr>
           <td>{% if h.symbol %}<a href="{{ url_for('rbc', ticker=h.symbol) }}">{{ h.symbol }}</a>{% endif %}
-            {% if h.yahoo_symbol %}<br><a class="rbc-exch" href="https://finance.yahoo.com/quote/{{ h.yahoo_symbol }}" target="_blank" rel="noopener">{{ h.yahoo_symbol }} ↗</a>{% endif %}</td>
+            {% if h.yahoo_symbol %}<br><a class="rbc-exch" href="https://ca.finance.yahoo.com/quote/{{ h.yahoo_symbol }}" target="_blank" rel="noopener">{{ h.yahoo_symbol }} ↗</a>{% endif %}</td>
           <td><div class="rbc-report">
             <span class="rbc-company">{{ h.company }}</span>{% if h.headline %} — {{ h.headline }}{% endif %}
             {% if h.link %} <a href="{{ h.link }}" target="_blank" rel="noopener">open ↗</a>{% endif %}
