@@ -136,8 +136,12 @@ The owner decides both.
     with intervals including zero, about holding 10 days. No bracket shows an edge.
   - Intraday check: EODHD intraday (5m/1h from Oct 2020) returned HTTP 403 for AIF.TO 2020-10-22: not in the current
     plan. Owner leaning: 15-minute bars (built from 5m) if intraday is ever added.
-- **Short-term reading (2026-12-06, descriptive, owner's question): `SHORT_TERM_FINDINGS.md`, `excursion_study.py`.** Most
+- **Short-term reading (2026-12-06, descriptive, owner's question): `MINERVINI_SHORT_TERM_FINDINGS.md`, `excursion_study.py`.** Most
   entries rise soon (62% reach +2% within 5 sessions, 79% within 20), but taking the profit at +2..+10% within 1-4 weeks
   averages -0.3..+0.6% a trade after costs, no interval above zero, about XIU over the same days; liquid names and zero
   cost do not change that. Tight stops (-0.5/-1%) lose in every combination. 28% of entries never reach +2% within 10
   sessions (often -7..-12%) and nothing tested separates them in advance.
+- **Corrected the same day after five external reviews (Gemini x2, Grok x2, Claude Web).** A driftless random price with
+  these stocks' volatility reproduces the reach rates within 1.3 points and the 28% never-+2% rate, so the short-term rises
+  are volatility, not an edge; exit rules cannot add return without drift; liquid names show no gross short-term edge.
+  Each review point is marked right / done / wrong / open in the findings document, section 12.
