@@ -92,8 +92,9 @@
         (tr) => tr.classList.toggle("row-selected", tr.dataset.ticker === selected));
       document.addEventListener("click", (evt) => {
         const tr = evt.target.closest(".mv-table tbody tr[data-ticker]");
-        if (!tr || evt.target.closest("a")) return;   // the Yahoo link navigates as usual
-        selected = selected === tr.dataset.ticker ? null : tr.dataset.ticker;
+        if (!tr) return;
+        if (evt.target.closest("a")) selected = tr.dataset.ticker;   // the Yahoo link opens its tab and selects the row
+        else selected = selected === tr.dataset.ticker ? null : tr.dataset.ticker;
         apply();
       });
       const section = document.getElementById("live-section");
