@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+{% block title %}Breakouts — StockScanner{% endblock %}
+{% block head %}
+  <style>
+    .bo-table th:nth-child(2), .bo-table td:nth-child(2) { text-align: left; }
+    .bo-loss { color: var(--sell); }
+    .bo-profit { color: var(--hold); }
+    /* Click a row to highlight it (script below), same look as the Minervini tab. */
+    .bo-table tbody tr { cursor: pointer; }
+    .bo-table tbody tr.row-selected td { background: rgba(47, 85, 212, 0.08); }
+    .bo-odds { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .bo-odds span { display: inline-block; min-width: 2.6em; text-align: right; }
+    .bo-odds .bo-strong { font-weight: 600; }
+    .bo-odds-table td, .bo-odds-table th { text-align: right; }
+    .bo-odds-table td:first-child, .bo-odds-table th:first-child { text-align: left; }
+  </style>
+{% endblock %}
+{% block content %}
+  <div class="header-row">
+    <h1>Breakouts</h1>
+    <button onclick="location.reload()" class="refresh-btn">↻ Refresh</button>
+  </div>
+
+  {% if error %}<p class="banner banner-error">{{ error }}</p>{% endif %}
+
+  <p class="banner banner-info">
+    Canadian stocks that closed 3% over a price line they had tested at least twice (techcharts.net's definition), from the last 10 sessions' evening scans.
+    Each is followed as the published trade: bought at the next open, loss point the Last Full Day low, for 10 sessions. Statuses come from each weekday
+    evening's scan; during the day the tab adds today's live prices. Buying these breakouts failed the backtests (60 sessions and a month), and they beat
+    similar stocks over 5–10 sessions by only 1–3 points: the odds below are evidence for your own review. Nothing here places an order.
+  </p>
+
+  <p class="stat">{% if session %}Last scan: {{ session }}{% else %}Not scanned yet{% endif %}</p>
+
+  {# Rendered first from the last scan so the page opens at once; while today's
+     prices matter, dashboard.js fetches ?partial=1 and swaps in this section. #}
+  <div id="live-section"{% if deferred %} data-live-src="{{ request.path }}?partial=1"{% endif %}>
+  {% if deferred %}
+    <p class="live-loading">Loading live prices…</p>
+  {% elif live_at %}
+    <p class="stat">Live prices at {{ live_at }} ET. A status marked "today" is provisional until tonight's scan;
+      one entering today shows its result after tonight's scan (the open is not in the live read).</p>
+  {% endif %}
+  {% if not rows %}
+    <p>No breakouts in the last 10 sessions.</p>
+  {% else %}
+  <div class="table-wrap">
+  <table class="sortable bo-table" data-sort-key="breakouts">
+    <thead>
+      <tr>
+        <th>Ticker</th>
+        <th>Status</th>
+        <th title="The session it closed 3% over the line">Breakout</th>
+        <th title="The 200-day average over the last month (it does not move the 5-10 session odds)">200-day</th>
+        <th title="The tested price line">Line</th>
+        <th title="The next session's open: the published entry">Entry</th>
+        <th title="The Last Full Day low: sell if the price falls to it">Loss point</th>
+        <th title="The measured move: the line plus the pattern's height">Target</th>
+        <th title="Last close, or today's live price (•)">Last</th>
+        <th title="Since the entry, before costs: at the last close, at the loss point, or at the 10th session's close">Result</th>
+        <th title="Highest point since the entry, before any loss point">Best</th>
+        <th title="Volume on the breakout day against its 50-day average">Volume</th>
+        <th title="If bought at the next open: how often a past breakout like it reached +2 / +3 / +5 / +10% before its loss point, within the entry session and the next 5. Hover a number for its range, the cases behind it and similar stocks' rate.">Odds, 5 sessions<br><small>+2 · +3 · +5 · +10%</small></th>
+        <th title="The same within the entry session and the next 10">Odds, 10 sessions<br><small>+2 · +3 · +5 · +10%</small></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr data-ticker="{{ r.ticker }}|{{ r.date }}">
+        <td><a href="https://ca.finance.yahoo.com/quote/{{ r.ticker }}" target="_blank" rel="noopener">{{ r.ticker }}</a></td>
+        <td><span class="badge {{ r.badge }}">{{ r.words }}</span>{% if r.exit_date and r.status == 'stopped' %} {{ r.exit_date }}{% endif %}</td>
+        <td>{{ r.date }}</td>
+        <td>{{ r.rising_words }}</td>
+        <td>{{ '%.2f' | format(r.line) }}</td>
+        <td>{{ '%.2f' | format(r.entry) if r.entry is not none else '—' }}</td>
+        <td class="bo-loss">{{ '%.2f' | format(r.lfd_low) }} ({{ '%+.1f' | format(r.risk_pct) }}%)</td>
+        <td class="bo-profit">{{ '%.2f' | format(r.target) }}</td>
+        <td{% if r.live %} title="Live, today"{% endif %}>{{ '%.2f' | format(r.last) if r.last is not none else '%.2f' | format(r.close) }}{% if r.live %} •{% endif %}</td>
+        <td class="{{ 'bo-profit' if r.result_pct is not none and r.result_pct > 0 else 'bo-loss' if r.result_pct is not none else '' }}">{{ '%+.1f%%' | format(r.result_pct) if r.result_pct is not none else '—' }}</td>
+        <td>{{ '%+.1f%%' | format(r.best_pct) if r.best_pct is not none else '—' }}</td>
+        <td>{{ '%.1fx' | format(r.vol_x) if r.vol_x is not none else '—' }}</td>
+        {% for h in (5, 10) %}
+        <td class="bo-odds">{% if r.odds and r.odds.cells[h] %}{% for g, p, peer, tip in r.odds.cells[h] %}<span title="{{ tip }}"{% if g >= 5 and p >= 0.5 %} class="bo-strong"{% endif %}>{{ '%.0f' | format(p * 100) }}</span>{% endfor %}{% else %}—{% endif %}</td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  </div>
+
+  {% if odds_info %}
+  <h2>How the odds are made</h2>
+  <p class="banner banner-info">
+    Each odds number is the share of past breakouts like this one (every eligible breakout since 2011 on Canadian names, including companies that later
+    stopped trading) that touched the gain before the Last Full Day low, counting the entry session and the next 5 or 10. A day that touched both counts
+    as the loss point. Breakouts are compared by volatility (20-day average range, in thirds), the only trait that improved the odds on years it was not
+    fitted on; market trend and the stock's rising 200-day average did not. "Similar stocks" are 20 stocks of the same day and volatility, bought at the next
+    open with a loss point as far below. The odds are what happened, not a forecast of a gain after costs: a gain touched intraday may not be sold there.
+  </p>
+  <div class="table-wrap">
+  <table class="bo-odds-table">
+    <thead><tr><th>Gain before the loss point</th><th>Breakouts</th><th>Similar stocks</th><th>Past cases</th>
+      <th title="Out-of-sample: predicted odds in five groups → how often it happened">Calibration (said → happened)</th></tr></thead>
+    <tbody>
+      {% for o in odds_info.rows %}
+      <tr><td>+{{ o.gain }}% within {{ o.window }} sessions</td><td>{{ '%.0f%%' | format(o.p * 100) }}</td>
+        <td>{{ '%.0f%%' | format(o.peer_p * 100) if o.peer_p is not none else '—' }}</td><td>{{ '{:,}'.format(o.n) }}</td><td>{{ o.calibration }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="stat">Live record of the odds shown here (stored the evening a breakout is found, scored once known):
+    {% if odds_info.forward %}{% for f in odds_info.forward %}+{{ f.gain }}%/{{ f.window }}: said {{ '%.0f%%' | format(f.predicted * 100) }}, happened {{ '%.0f%%' | format(f.happened * 100) }} (n={{ f.n }}){% if not loop.last %}; {% endif %}{% endfor %}
+    {% else %}none scored yet.{% endif %}
+    Model built {{ odds_info.built_at }}.</p>
+  {% endif %}
+{% endblock %}
+
+{% block scripts %}
+  <script>
+    // Click a row to select it, click it again to clear (a name can break out twice, so the key is ticker|date).
+    // Delegated, and re-applied when dashboard.js swaps in the live section, so the selection survives that.
+    (function () {
+      let selected = null;
+      const apply = () => document.querySelectorAll(".bo-table tbody tr[data-ticker]").forEach(
+        (tr) => tr.classList.toggle("row-selected", tr.dataset.ticker === selected));
+      document.addEventListener("click", (evt) => {
+        const tr = evt.target.closest(".bo-table tbody tr[data-ticker]");
+        if (!tr) return;
+        if (evt.target.closest("a")) selected = tr.dataset.ticker;   // the Yahoo link opens its tab and selects the row
+        else selected = selected === tr.dataset.ticker ? null : tr.dataset.ticker;
+        apply();
+      });
+      const section = document.getElementById("live-section");
+      if (section) new MutationObserver(apply).observe(section.parentNode, { childList: true });
+    })();
+  </script>
+{% endblock %}

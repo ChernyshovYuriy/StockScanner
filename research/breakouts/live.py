@@ -27,6 +27,7 @@ from config import MOMENTUM_RAW_TICKERS_URL
 from market_data import LiveDataProvider
 from research.breakouts.backtest import MIN_DOLLAR, MIN_HISTORY, MIN_PRICE, XIU
 from research.breakouts.detector import DEFAULT, scan
+from research.breakouts import follow
 from research.breakouts import odds as bodds
 from research.breakouts.features import slope200, stock_features
 from research.minervini import odds as mo
@@ -287,6 +288,11 @@ def auto(dry_run: bool = False, path: Path = DB, fetch: Fetch = yahoo, full: Cal
                           f"{bodds.score(conn, bars)} outcomes scored")
             except Exception as exc:
                 print(f"odds not updated: {type(exc).__name__}: {exc}")
+            try:                                       # the /breakouts tab's follow-up (follow.py): never stop the scan
+                with conn:
+                    print(f"follow: {follow.update(conn, bars, session.isoformat())} breakouts followed")
+            except Exception as exc:
+                print(f"follow not updated: {type(exc).__name__}: {exc}")
             try:
                 save_bars(session, bars, bars_path)
             except Exception as exc:

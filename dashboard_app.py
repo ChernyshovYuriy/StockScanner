@@ -80,6 +80,9 @@ from news_watchlist_dashboard_data import (
     build_news_watchlist_state, build_quote_link, fetch_ticker_volume, fetch_volumes,
     format_volume_compact, invalidate_news_watchlist_cache,
 )
+from breakouts_dashboard_data import add_live as breakouts_add_live
+from breakouts_dashboard_data import build_breakouts_state
+from breakouts_dashboard_data import live_tickers as breakouts_live_tickers
 from minervini_dashboard_data import add_live, build_minervini_state, live_tickers
 from rbc_dashboard_data import ACTION_GROUPS as RBC_ACTION_GROUPS
 from rbc_dashboard_data import TAG_FILTERS as RBC_TAG_FILTERS
@@ -503,6 +506,23 @@ def create_app() -> Flask:
         finally:
             lock_file.close()
         return redirect(url_for("scanner"))
+
+    @app.get("/breakouts")
+    def breakouts():
+        """Read-only view of the recent breakouts (research/breakouts/PLAN.md,
+        follow.py, odds.py): what the evening scan stored, with today's prices
+        added during the session -- nothing here places an order."""
+        try:
+            state = _read_with_retry(build_breakouts_state)
+            error = None
+        except (sqlite3.Error, OSError):
+            state = {"rows": [], "session": None, "odds_info": None}
+            error = "Database temporarily unavailable — retrying on next refresh."
+        deferred = bool(breakouts_live_tickers(state)) and _deferred()
+        if not deferred:
+            state = breakouts_add_live(state)
+        return render_template("breakouts.html", rows=state["rows"], session=state["session"], error=error,
+                               deferred=deferred, live_at=state.get("live_at"), odds_info=state.get("odds_info"))
 
     @app.get("/volume-spikes")
     def volume_spikes():

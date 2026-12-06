@@ -191,3 +191,7 @@ point within 5 and 10 sessions. History: 6,856 eligible detections on 673 EODHD 
 the one feature that passed (+5% in 5 sessions: high third 47%, low third 10%); market and the rising 200-day average
 failed (the average's rising/falling, which the email leads with, does not move these odds). Calibrated out-of-sample
 within a few points. Issued once per breakout, scored each evening (forward record).
+
+**2026-12-06: /breakouts tab (owner's request).** The last 10 sessions' breakouts, each followed as the published
+trade for 10 sessions (`follow.py`, written by the evening scan: entry at the next open, Last Full Day low, +3/+5/+10%
+touched, best, result), with the odds and how they are made; live intraday prices between the open and the scan.

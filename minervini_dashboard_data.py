@@ -103,13 +103,13 @@ def read_odds(conn: sqlite3.Connection) -> Dict:
     return out
 
 
-def odds_cells(o: Optional[Dict]) -> Optional[Dict]:
+def odds_cells(o: Optional[Dict], noun: str = "setups") -> Optional[Dict]:
     """{window: [(gain %, p, peer_p, tooltip)]} plus the basis words, or None when the setup has no odds."""
     if not o:
         return None
     first = next(iter(o.values()))
     grp = first.get("grp")
-    basis = f"{first['n']:,} past setups" + (f" of {grp} {first['feature']}" if first.get("feature") and grp not in (None, "all") else "")
+    basis = f"{first['n']:,} past {noun}" + (f" of {grp} {first['feature']}" if first.get("feature") and grp not in (None, "all") else "")
     cells = {}
     for h in WINDOWS:
         cells[h] = []
@@ -132,10 +132,10 @@ def forward_record(conn: sqlite3.Connection) -> List[Dict]:
     return [{"gain": round(g * 100), "window": w, "n": n, "predicted": p, "happened": h} for g, w, n, p, h in rows]
 
 
-def odds_info(forward: List[Dict]) -> Optional[Dict]:
+def odds_info(forward: List[Dict], path: Path = ODDS_MODEL) -> Optional[Dict]:
     """The evidence behind the odds columns: the history's rates (setups and peers), calibration, the live record."""
     try:
-        model = json.loads(ODDS_MODEL.read_text())
+        model = json.loads(Path(path).read_text())
     except (OSError, ValueError):
         return None
     rows = []
