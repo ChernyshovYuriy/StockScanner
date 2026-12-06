@@ -60,7 +60,7 @@
     <tbody>
       {% for r in rows %}
       <tr data-ticker="{{ r.ticker }}">
-        <td><a href="https://finance.yahoo.com/quote/{{ r.ticker }}" target="_blank" rel="noopener">{{ r.ticker }}</a></td>
+        <td><a href="https://ca.finance.yahoo.com/quote/{{ r.ticker }}" target="_blank" rel="noopener">{{ r.ticker }}</a></td>
         <td><span class="badge {{ r.badge }}">{{ r.words }}</span>{% if r.state_date %} {{ r.state_date }}{% endif %}</td>
         <td>{{ r.signal }}</td>
         <td>{{ r.expires or '—' }}</td>
