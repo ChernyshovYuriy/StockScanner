@@ -27,7 +27,9 @@ from config import MOMENTUM_RAW_TICKERS_URL
 from market_data import LiveDataProvider
 from research.breakouts.backtest import MIN_DOLLAR, MIN_HISTORY, MIN_PRICE, XIU
 from research.breakouts.detector import DEFAULT, scan
+from research.breakouts import odds as bodds
 from research.breakouts.features import slope200, stock_features
+from research.minervini import odds as mo
 from research.breakouts.prices import after_seam
 from research.vcp.prices import CHUNK, YAHOO_PER_SECOND, Pacer, YahooBlocked, candidate_tickers
 from time_utils import last_trading_day_on_or_before, market_now, previous_trading_day
@@ -212,7 +214,7 @@ def unsent(conn: sqlite3.Connection) -> pd.DataFrame:
 
 # ── Email ────────────────────────────────────────────────────────────────────
 
-def describe(r) -> str:
+def describe(r, o=None) -> str:
     state = {1: "RISING", 0: "FALLING"}.get(None if pd.isna(r.rising) else int(r.rising), "not known (short history)")
     change = "" if pd.isna(r.slope200) else f" ({r.slope200:+.1%} in a month)"
     lines = [f"{r.ticker}   200-day average {state}{change}",
@@ -222,17 +224,20 @@ def describe(r) -> str:
              f"  Last Full Day low {r.lfd_low:,.2f} ({r.lfd_low / r.close - 1:+.1%}), measured target {r.target:,.2f} ({r.target / r.close - 1:+.1%})"]
     if pd.notna(r.previous):
         lines.append(f"  also broke out on {r.previous}")
+    if o:
+        lines += bodds.email_lines(o)
     return "\n".join(lines)
 
 
-def message(rows: pd.DataFrame, session: date) -> Tuple[str, str]:
+def message(rows: pd.DataFrame, session: date, issued: Optional[Dict] = None) -> Tuple[str, str]:
+    issued = issued or {}
     up = rows[rows["rising"] == 1]
     tail = len(rows) - len(up)
     names = ", ".join(up["ticker"]) + (f" (+{tail} not rising)" if len(up) and tail else "") or f"{tail} not rising"
     parts = []
     for day, g in rows.groupby("date", sort=False):
         late = "" if day == session.isoformat() else "  (found late: an earlier scan was missed)"
-        parts.append(f"=== {day}{late} ===\n\n" + "\n\n".join(describe(r) for r in g.itertuples()))
+        parts.append(f"=== {day}{late} ===\n\n" + "\n\n".join(describe(r, issued.get((r.ticker, r.date))) for r in g.itertuples()))
     return f"{SUBJECT} {session}: {names}", "\n\n".join(parts) + "\n\n" + RECORD + "\n"
 
 
@@ -276,6 +281,12 @@ def auto(dry_run: bool = False, path: Path = DB, fetch: Fetch = yahoo, full: Cal
                     print("\n".join(message(pd.DataFrame(found).sort_values(["date", "rising"], ascending=False), session)))
                 return 0
             save(conn, session, found, dollars, market_now())
+            try:                                       # odds (odds.py): never stop the scan
+                with conn:
+                    print(f"odds: {bodds.issue(conn, session.isoformat(), bars[XIU])} breakouts given odds, "
+                          f"{bodds.score(conn, bars)} outcomes scored")
+            except Exception as exc:
+                print(f"odds not updated: {type(exc).__name__}: {exc}")
             try:
                 save_bars(session, bars, bars_path)
             except Exception as exc:
@@ -284,7 +295,7 @@ def auto(dry_run: bool = False, path: Path = DB, fetch: Fetch = yahoo, full: Cal
         rows = unsent(conn)
         if rows.empty:
             return 0
-        subject, body = message(rows, session)
+        subject, body = message(rows, session, mo.read(conn))
         print(subject, body, sep="\n")
         if not send(subject, body):
             print("email not sent; kept for the next run")

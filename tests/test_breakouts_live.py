@@ -53,6 +53,14 @@ class Mail:
 
 
 @pytest.fixture(autouse=True)
+def offline_odds(monkeypatch, tmp_path):
+    """The scan's odds (odds.py) read no XIC files and ask Yahoo nothing in these tests."""
+    from research.minervini import record
+    monkeypatch.setattr(record, "XIC_DIR", tmp_path / "no_xic")
+    monkeypatch.setattr(record, "fill_yahoo", lambda *a, **k: 0)
+
+
+@pytest.fixture(autouse=True)
 def clock(monkeypatch):
     now = {"at": datetime(2026, 11, 25, 17, 45)}
     monkeypatch.setattr(live, "market_now", lambda: now["at"])

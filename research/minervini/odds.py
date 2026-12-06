@@ -123,6 +123,9 @@ def group_of(feature: str, spec: Dict, row: Dict) -> str:
         if not isinstance(s, str):
             return "unknown"
         return s if s in spec["sectors"] else "Other"
+    if feature == "rising":                              # the breakout scan's 200-day average, rising or falling
+        r = row.get("rising")
+        return "unknown" if r is None or (isinstance(r, float) and math.isnan(r)) else "rising" if int(r) else "falling"
     if feature == "fill":
         f = row.get("fill_session")
         if f is None or (isinstance(f, float) and math.isnan(f)):
@@ -174,10 +177,11 @@ def predict(feature: Optional[str], train: pd.DataFrame, test: pd.DataFrame, col
 
 # ── Selection (walk-forward), calibration, the final model ───────────────────
 
-def walk_forward(setups: pd.DataFrame, col: str) -> Dict:
+def walk_forward(setups: pd.DataFrame, col: str, features: Iterable[str] = FEATURES) -> Dict:
     """Per feature: out-of-sample Brier gain over the plain rate, total and per test year; plus the predictions."""
-    res = {f: {"gain": 0.0, "years_better": 0, "years": 0} for f in FEATURES}
-    preds: Dict[Optional[str], List[Tuple[float, float]]] = {f: [] for f in (None, *FEATURES)}
+    features = tuple(features)
+    res = {f: {"gain": 0.0, "years_better": 0, "years": 0} for f in features}
+    preds: Dict[Optional[str], List[Tuple[float, float]]] = {f: [] for f in (None, *features)}
     for y in TEST_YEARS:
         train, test = setups[setups.year < y].dropna(subset=[col]), setups[setups.year == y].dropna(subset=[col])
         if len(test) == 0 or len(train) == 0:
@@ -186,7 +190,7 @@ def walk_forward(setups: pd.DataFrame, col: str) -> Dict:
         p0 = predict(None, train, test, col)
         preds[None] += list(zip(p0, actual))
         b0 = np.mean((p0 - actual) ** 2)
-        for f in FEATURES:
+        for f in features:
             pf = predict(f, train, test, col)
             preds[f] += list(zip(pf, actual))
             gain = (b0 - np.mean((pf - actual) ** 2)) * len(test)
@@ -358,7 +362,7 @@ def read(conn: sqlite3.Connection) -> Dict[Tuple[str, str], Dict[str, Dict]]:
     return out
 
 
-GROUP_WORDS = {"volatility": "volatility", "market": "market", "sector": "sector", "fill": "fill"}
+GROUP_WORDS = {"volatility": "volatility", "market": "market", "sector": "sector", "fill": "fill", "rising": "200-day average"}
 
 
 def basis(o: Dict[str, Dict]) -> str:
@@ -369,8 +373,8 @@ def basis(o: Dict[str, Dict]) -> str:
     return f"{first['n']:,} past setups of {first['grp']} {GROUP_WORDS.get(first['feature'], first['feature'])}"
 
 
-def email_lines(o: Dict[str, Dict]) -> List[str]:
-    lines = [f"  ODDS         if bought, the gain is reached before the loss point ({basis(o)}; similar stocks in brackets):"]
+def email_lines(o: Dict[str, Dict], lead: str = "if bought") -> List[str]:
+    lines = [f"  ODDS         {lead}, the gain is reached before the loss point ({basis(o)}; similar stocks in brackets):"]
     for h in WINDOWS:
         cells = [o.get(key(g, h)) for g in GAINS]
         lines.append(f"               within {h:>2} sessions: " + "  ".join(

@@ -1,0 +1,244 @@
+"""
+Odds for each emailed breakout (owner's request, 2026-12-06, the same scheme as research/minervini/odds.py): how
+often past breakouts like it touched +2/+3/+5/+10% before the loss point, within 5 and 10 sessions of the entry --
+beside the same rate for similar stocks of the same day. Evidence for the owner's own review, not a signal.
+
+Rules, fixed before any result was looked at (2026-12-06):
+- The trade is the breakout's own published one (PLAN.md "Trade as published"): entry at the next open, loss point
+  the Last Full Day low (touched intraday = hit). An open at or under the loss point is no trade.
+- Outcome: as research/minervini/odds.py -- the gain touched before the loss point within the entry session + h
+  (h = 5, 10); a bar touching both counts as the loss point. The entry is the open, so the entry session's low counts.
+- History: every eligible detection the live scan would email (no spacing between a name's breakouts, like the live
+  scan), 2012..2026, on EODHD's Canadian names including those that stopped trading (research/minervini/eodhd_retest
+  loader; same detector, eligibility: close >= $1, 20-day dollar volume >= $1M, 252 sessions of history).
+- Similar stocks: the 20 same-day eligible names of nearest 20-day ATR% (the backtest's own control), entered at the
+  next open with a loss point as far below (in %) as the breakout's.
+- Features (at most one per outcome, the same walk-forward selection as Minervini's): volatility (20-day ATR% before
+  the breakout day, as the live email's "daily range"), market (XIU above its rising 200-day average), sector,
+  rising (the stock's own 200-day average rising, which the email already shows).
+- Forward record: the live scan stores each breakout's odds once, the evening it is found (found late, after a
+  missed scan: marked late and left out of the record), and scores them from the bars it reads each evening.
+
+    python -m research.breakouts.odds build       # from the local EODHD data -> research/breakouts/odds_model.json
+    python -m research.breakouts.odds report      # the model, its calibration and the live forward record
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sqlite3
+from concurrent.futures import ProcessPoolExecutor
+from datetime import datetime
+from pathlib import Path
+from typing import Dict, List, Optional
+
+import numpy as np
+import pandas as pd
+
+from research.breakouts import backtest as bt
+from research.breakouts.detector import scan
+from research.breakouts.features import slope200
+from research.minervini import odds as mo
+from research.minervini import record
+
+FEATURES = ("volatility", "market", "sector", "rising")
+PEERS = bt.PEERS
+MODEL = Path(__file__).with_name("odds_model.json")
+AHEAD = max(mo.WINDOWS) + 1
+LIVE_YAHOO_LIMIT = 20
+NOUN = "breakouts"
+
+
+def atr_before(h: np.ndarray, l: np.ndarray, c: np.ndarray, t: int) -> float:
+    """features.stock_features' "atr": mean true range of the 20 sessions before t, over the close before t."""
+    if t < 21:
+        return np.nan
+    prev = c[t - 21:t - 1]
+    tr = np.fmax(np.fmax(h[t - 20:t] - l[t - 20:t], np.abs(h[t - 20:t] - prev)), np.abs(l[t - 20:t] - prev))
+    return float(tr.mean() / c[t - 1])
+
+
+def xiu_trend(close: pd.Series) -> pd.Series:
+    """XIU above its 200-day average, and that average higher than 21 sessions earlier (as Minervini's Study)."""
+    a200 = close.rolling(200).mean()
+    return (close > a200) & (a200 > a200.shift(21))
+
+
+def outcome(o: np.ndarray, h: np.ndarray, l: np.ndarray, k: int, stop_pct: Optional[float] = None, stop: Optional[float] = None) -> Optional[Dict]:
+    """Outcomes of entering at the open of bar k (stop given as a price or as a % below the entry); None: no trade."""
+    if k >= len(o) or not o[k] > 0:
+        return None
+    entry = o[k]
+    stop = entry * (1 - stop_pct) if stop is None else stop
+    if not stop < entry:
+        return None
+    return {"entry": float(entry), "risk": float(1 - stop / entry), **mo.touches(h[k:k + AHEAD], l[k:k + AHEAD], entry, stop)}
+
+
+# ── History ──────────────────────────────────────────────────────────────────
+
+def evidence(data: Dict[str, pd.DataFrame], m: bt.Market) -> tuple:
+    """(events, peers) with features and outcome columns."""
+    with ProcessPoolExecutor(bt.WORKERS) as pool:
+        scans = dict(zip(m.bars, pool.map(scan, m.bars.values(), chunksize=8)))
+    arr = {t: tuple(d[x].to_numpy(float) for x in ("Open", "High", "Low", "Close")) for t, d in m.bars.items()}
+    pos = {t: pd.Series(np.arange(len(d)), index=d.index) for t, d in m.bars.items()}
+    trend = xiu_trend(data[bt.XIU]["Close"])
+    sectors = record.Sectors()
+    # every eligible name's 20-day ATR% (the live measure) on every session, for choosing peers
+    atr = {}
+    for t, (o, h, l, c) in arr.items():
+        a = np.full(len(c), np.nan)
+        prev = np.concatenate([[np.nan], c[:-1]])
+        tr = np.fmax(np.fmax(h - l, np.abs(h - prev)), np.abs(l - prev))
+        a[1:] = pd.Series(tr).rolling(20).mean().shift(1).to_numpy()[1:] / c[:-1]
+        atr[t] = pd.Series(a, index=m.bars[t].index)
+    wide_atr = pd.DataFrame({t: s.reindex(m.cal) for t, s in atr.items()})
+    events, peers = [], []
+    for t, found in scans.items():
+        o, h, l, c = arr[t]
+        idx = m.bars[t].index
+        for b in found:
+            day = idx[b.bar]
+            if day not in m.cal or not m.eligible.at[day, t]:
+                continue
+            out = outcome(o, h, l, b.bar + 1, stop=b.lfd_low)
+            if out is None:
+                continue
+            s = slope200(c, b.bar)
+            sec, src = sectors.lookup(t, day)
+            ev = {"ticker": t, "signal": day.date().isoformat(), "year": day.year, "atr20": atr[t].iloc[b.bar],
+                  "market": int(bool(trend.get(day, False))), "rising": None if np.isnan(s) else int(s > 0),
+                  "sector": sec, "lfd_low": b.lfd_low, **out}
+            events.append(ev)
+            if np.isnan(ev["atr20"]):
+                continue
+            row = wide_atr.loc[day]
+            near = (row[m.eligible.loc[day]].drop(t, errors="ignore").dropna() - ev["atr20"]).abs().nsmallest(PEERS).index
+            for p in near:
+                k = int(pos[p].get(day, -1))
+                if k < 0:
+                    continue
+                po, ph, pl, pc = arr[p]
+                x = outcome(po, ph, pl, k + 1, stop_pct=out["risk"])
+                if x is None:
+                    continue
+                ps = slope200(pc, k)
+                psec, _ = sectors.lookup(p, day)
+                peers.append({"ticker": t, "signal": ev["signal"], "peer": p, "year": day.year, "atr20": atr[p].iloc[k],
+                              "market": ev["market"], "rising": None if np.isnan(ps) else int(ps > 0), "sector": psec, **x})
+    return pd.DataFrame(events), pd.DataFrame(peers)
+
+
+def build(out: Path = MODEL) -> Dict:
+    from research.minervini import eodhd_retest as er
+    data, as_traded, _, _, _, _ = er.load()
+    m, _ = er.market(data, as_traded)
+    events, peers = evidence(data, m)
+    model = {"built_at": datetime.now().isoformat(timespec="seconds"), "source": "EODHD Canada (research/minervini/eodhd_retest.load)",
+             "rules": "research/breakouts/odds.py docstring", "events": int(len(events)), "names": int(events.ticker.nunique()),
+             "first": events.signal.min(), "last": events.signal.max(), "outcomes": {}}
+    for g, h in mo.OUTCOMES:
+        col = mo.key(g, h)
+        wf = mo.walk_forward(events, col, FEATURES)
+        feature = mo.choose(wf)
+        mm = mo.fit(events, peers, col, feature)
+        mm.update(gain=g, window=h,
+                  selection={f: {k: round(v, 3) if isinstance(v, float) else v for k, v in r.items()} for f, r in wf["features"].items()},
+                  calibration=mo.calibration(wf["preds"][feature]),
+                  brier={"plain": float(np.mean([(p - y) ** 2 for p, y in wf["preds"][None]])),
+                         "chosen": float(np.mean([(p - y) ** 2 for p, y in wf["preds"][feature]]))})
+        model["outcomes"][col] = mm
+    out.write_text(json.dumps(model, indent=1, default=float))
+    return model
+
+
+# ── Live (research/breakouts/live.py) ────────────────────────────────────────
+
+def issue(conn: sqlite3.Connection, session: str, xiu: pd.DataFrame, model: Optional[Dict] = None,
+          sectors: Optional[record.Sectors] = None, yahoo_limit: int = LIVE_YAHOO_LIMIT) -> int:
+    """Store the odds of every breakout that has none yet; one dated before `session` is late (found after a missed
+    scan, or before the odds existed). Never changed afterwards."""
+    model = model if model is not None else mo.load_model(MODEL)
+    if model is None:
+        return 0
+    conn.executescript(mo.ODDS_SCHEMA)
+    rows = conn.execute("SELECT b.ticker, b.date, b.atr, b.rising FROM breakouts b LEFT JOIN odds o ON o.ticker = b.ticker "
+                        "AND o.signal = b.date WHERE o.ticker IS NULL").fetchall()
+    if not rows:
+        return 0
+    sectors = sectors if sectors is not None else record.Sectors()
+    if yahoo_limit:
+        record.fill_yahoo(sectors, {t for t, *_ in rows}, yahoo_limit)
+    trend = xiu_trend(xiu["Close"])
+    now = datetime.now().isoformat(timespec="seconds")
+    for t, day, atr, rising in rows:
+        sector, _ = sectors.lookup(t, day)
+        feat = {"atr20": atr, "rising": rising, "sector": sector, "market": int(bool(trend.get(pd.Timestamp(day), False)))}
+        for col, o in mo.odds_for(model, feat).items():
+            m = model["outcomes"][col]
+            conn.execute("INSERT OR IGNORE INTO odds VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)",
+                         (t, day, col, m["gain"], m["window"], o["p"], o["lo"], o["hi"], o["n"], o["peer_p"], o["feature"],
+                          o["group"], model["built_at"], now, int(day < session)))
+    return len(rows)
+
+
+def score(conn: sqlite3.Connection, bars: Dict[str, pd.DataFrame]) -> int:
+    """Score every issued outcome now known from this evening's bars (-1: the open was at or under the loss point)."""
+    try:
+        todo = conn.execute("SELECT DISTINCT o.ticker, o.signal, b.lfd_low FROM odds o JOIN breakouts b "
+                            "ON b.ticker = o.ticker AND b.date = o.signal WHERE o.result IS NULL").fetchall()
+    except sqlite3.OperationalError:
+        return 0
+    now = datetime.now().isoformat(timespec="seconds")
+    n = 0
+    for t, day, stop in todo:
+        d = bars.get(t)
+        if d is None or pd.Timestamp(day) not in d.index:
+            continue
+        k = d.index.get_loc(pd.Timestamp(day)) + 1
+        if k >= len(d):
+            continue                                       # the entry session is not there yet
+        o, h, l = (d[x].to_numpy(float) for x in ("Open", "High", "Low"))
+        out = outcome(o, h, l, k, stop=stop)
+        res = {mo.key(g, w): -1 for g, w in mo.OUTCOMES} if out is None else {c: out[c] for c in (mo.key(g, w) for g, w in mo.OUTCOMES)}
+        for col, v in res.items():
+            if v is not None:
+                n += conn.execute("UPDATE odds SET result = ?, scored = ? WHERE ticker = ? AND signal = ? AND outcome = ? AND result IS NULL",
+                                  (int(v), now, t, day, col)).rowcount
+    return n
+
+
+def email_lines(o: Dict[str, Dict]) -> List[str]:
+    return [x.replace("past setups", f"past {NOUN}") for x in mo.email_lines(o, lead="bought at the next open")]
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    p = argparse.ArgumentParser(description="Odds for emailed breakouts")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("build")
+    sub.add_parser("report")
+    args = p.parse_args(argv)
+    if args.cmd == "build":
+        model = build()
+        print(f"{model['events']} breakouts on {model['names']} names, {model['first']}..{model['last']}")
+        mo.report(model)
+        return 0
+    model = mo.load_model(MODEL)
+    if model is None:
+        print("no model; run build")
+        return 1
+    mo.report(model)
+    from research.breakouts.live import DB
+    if DB.exists():
+        conn = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+        try:
+            for r in mo.forward_record(conn):
+                print(f"live +{r['gain']:.0%}/{r['window']}: {r['n']} scored, predicted {r['predicted']:.0%}, happened {r['happened']:.0%}")
+        finally:
+            conn.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

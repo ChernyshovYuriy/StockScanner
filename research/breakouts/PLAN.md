@@ -183,3 +183,11 @@ with 95% intervals above zero, and is ahead in A, B and C. All years were used f
   Check: with volume its median excess is +0.3% and +0.6% without its ten best trades (top five +153..+395%); the same pattern without
   rising lows and with volume -0.1% (median -1.0%); rising lows on lower volume -0.9%. By period +2.5 / +4.3 / +1.7%, each spanning
   zero. Suggestive, found after looking; the textbook pattern does ask for volume on the breakout. Scripts not kept in the repo.
+
+**2026-12-06: odds per emailed breakout (owner's request; `odds.py`, rules in its docstring before results).** The
+published trade (next open, Last Full Day low) and the Minervini odds outcomes: +2/+3/+5/+10% touched before the loss
+point within 5 and 10 sessions. History: 6,856 eligible detections on 673 EODHD names, 2011-2026. Within 5 sessions
+60/45/27/8% (20 same-day names of nearest ATR%: 57/42/24/7%); within 10: 69/56/37/15% (67/55/36/14%). Volatility is
+the one feature that passed (+5% in 5 sessions: high third 47%, low third 10%); market and the rising 200-day average
+failed (the average's rising/falling, which the email leads with, does not move these odds). Calibrated out-of-sample
+within a few points. Issued once per breakout, scored each evening (forward record).
