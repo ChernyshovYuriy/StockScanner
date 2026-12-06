@@ -28,10 +28,12 @@ function makeSortable(table) {
     return { text, num, raw: false };
   };
 
-  headers.forEach((th, colIndex) => {
-    th.classList.add("sortable-col");
-    th.addEventListener("click", () => {
-      const ascending = th.dataset.sortDir !== "asc";
+  // A table with data-sort-key (opt-in, e.g. minervini.html) remembers its
+  // last sort in this browser's localStorage under that key and re-applies
+  // it on the next load, including after the live section is swapped in.
+  const storeKey = table.dataset.sortKey ? `sort:${table.dataset.sortKey}` : null;
+
+  const sortBy = (th, colIndex, ascending) => {
       const rows = Array.from(tbody.querySelectorAll("tr"));
 
       rows.sort((rowA, rowB) => {
@@ -47,8 +49,25 @@ function makeSortable(table) {
       th.classList.add(ascending ? "sort-asc" : "sort-desc");
 
       rows.forEach((row) => tbody.appendChild(row));
+  };
+
+  headers.forEach((th, colIndex) => {
+    th.classList.add("sortable-col");
+    th.addEventListener("click", () => {
+      const ascending = th.dataset.sortDir !== "asc";
+      sortBy(th, colIndex, ascending);
+      if (storeKey) {
+        try { localStorage.setItem(storeKey, JSON.stringify({ col: colIndex, asc: ascending })); } catch (e) { /* storage off: sort still works */ }
+      }
     });
   });
+
+  if (storeKey) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(storeKey) || "null");
+      if (saved && headers[saved.col]) sortBy(headers[saved.col], saved.col, !!saved.asc);
+    } catch (e) { /* unreadable saved sort: keep the server's order */ }
+  }
 }
 
 document.querySelectorAll("table.sortable").forEach(makeSortable);
