@@ -338,6 +338,9 @@ SCANNER_BOARD_DB_PATH = DATA_PATH / "scanner_board.db"
 
 # Minervini setup scan (research/minervini/scan.py): emails candidates, shown on /minervini for one week.
 MINERVINI_DB_PATH = DATA_PATH / "minervini.db"
+# Per-ticker record of every setup the live rule would have emailed since 2011 (research/minervini/record.py backfill);
+# EODHD prices, so local only (gitignored). The live record lives in MINERVINI_DB_PATH.
+MINERVINI_HISTORY_DB_PATH = DATA_PATH / "minervini_history.db"
 
 
 # ─────────────────────────────────────────────────────────────────────────────

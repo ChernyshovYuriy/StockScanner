@@ -25,6 +25,7 @@ data/rbc_reports.db
 data/kangaroo.db
 data/breakouts.db
 data/minervini.db
+data/minervini_history.db
 data/press_release_archive.db
 data/from_pi/
 data/local_backup_2026-10-27/

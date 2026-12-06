@@ -21,6 +21,7 @@ from config import MINERVINI_DB_PATH
 from research.breakouts.backtest import XIU
 from research.breakouts.live import BARS, session_at
 from research.minervini import method as mm
+from research.minervini import record
 from research.minervini.backtest import Study
 from time_utils import market_now, next_trading_day, previous_trading_day
 
@@ -212,6 +213,11 @@ def auto(dry_run: bool = False, path: Path = DB, bars_path: Path = BARS, send: O
                     send(f"{SUBJECT} {session}: scan NOT done", f"{type(exc).__name__}: {exc}\n")
                 return 2
             print(f"{session}: {len(st.a)} names, {len(found)} new candidates")
+            try:                                               # the per-ticker record (record.py); never stops the scan
+                with conn:
+                    print(f"record: {record.refresh_live(conn, st, bars[XIU])} setups updated")
+            except Exception as exc:
+                print(f"record not updated: {type(exc).__name__}: {exc}")
         new = pd.read_sql("SELECT * FROM candidates WHERE emailed = 0 ORDER BY signal DESC, rank DESC", conn)
         new = new[new["state"] == "waiting"]
         if new.empty:

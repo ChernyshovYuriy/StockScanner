@@ -44,3 +44,9 @@ the better mean net per trade in A (to 2018-11-30); B and C reported. Its number
   the tested fresh-every-evening order (11.9%): B and C trail XIU. States on the tab: waiting, bought, stopped, target, expired, ran.
 - **Built 2026-11-25.** The live scan, run evening by evening on 3 years of bars, gives exactly the backtest's candidates
   and states (93 of 93 over two 40-session stretches). 45 + 3 tests; 23 injected bugs, caught but three duplicated safety checks.
+- **Per-ticker record (2026-12-06, owner's request: `record.py`).** Every candidate is stored with its snapshot at the signal,
+  the emailed order's lifecycle, the +20% exit, outcomes at 5/10/20/60 sessions after the fill, its 10 matched same-day
+  template peers (nearest 20-day ATR%, entered at the next open) and 60/65 sessions of bars around the signal for it and
+  its peers. Refreshed by each evening scan until complete. Backfilled for every setup the live rule would have emailed
+  since 2011 (EODHD, all names): 4,126 setups on 542 names, `data/minervini_history.db` (local). First look: after 20
+  sessions the bought setups beat their peers by +0.04% on average (20,198 pairs).
