@@ -8,6 +8,11 @@
     /* Click a row to highlight it (script below), same look as the Scanner tab. */
     .mv-table tbody tr { cursor: pointer; }
     .mv-table tbody tr.row-selected td { background: rgba(47, 85, 212, 0.08); }
+    .mv-odds { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .mv-odds span { display: inline-block; min-width: 2.6em; text-align: right; }
+    .mv-odds .mv-strong { font-weight: 600; }
+    .mv-odds-table td, .mv-odds-table th { text-align: right; }
+    .mv-odds-table td:first-child, .mv-odds-table th:first-child { text-align: left; }
   </style>
 {% endblock %}
 {% block content %}
@@ -56,6 +61,8 @@
         <th title="Since the entry, before costs: at the last close, or at the exit">Result</th>
         <th title="12-month strength against the other stocks">Rank</th>
         <th title="Sessions since the entry high was made, when found">Rest</th>
+        <th title="If bought: how often a past setup like it reached +2 / +3 / +5 / +10% before its loss point, within the fill session and the next 5. Hover a number for its range, the cases behind it and similar stocks' rate.">Odds, 5 sessions<br><small>+2 · +3 · +5 · +10%</small></th>
+        <th title="The same within the fill session and the next 10">Odds, 10 sessions<br><small>+2 · +3 · +5 · +10%</small></th>
       </tr>
     </thead>
     <tbody>
@@ -74,6 +81,9 @@
         <td class="{{ 'mv-profit' if r.result_pct is not none and r.result_pct > 0 else 'mv-loss' if r.result_pct is not none else '' }}">{{ '%+.1f%%' | format(r.result_pct) if r.result_pct is not none else '—' }}</td>
         <td>{{ '%.0f' | format((r.rank or 0) * 100) }}</td>
         <td>{{ r.rest }}d</td>
+        {% for h in (5, 10) %}
+        <td class="mv-odds">{% if r.odds and r.odds.cells[h] %}{% for g, p, peer, tip in r.odds.cells[h] %}<span title="{{ tip }}"{% if g >= 5 and p >= 0.5 %} class="mv-strong"{% endif %}>{{ '%.0f' | format(p * 100) }}</span>{% endfor %}{% else %}—{% endif %}</td>
+        {% endfor %}
       </tr>
       {% endfor %}
     </tbody>
@@ -81,6 +91,33 @@
   </div>
   {% endif %}
   </div>
+
+  {% if odds_info %}
+  <h2>How the odds are made</h2>
+  <p class="banner banner-info">
+    Each odds number is the share of past setups like this one (every Canadian setup since 2011 that the live rule would have emailed and that was bought)
+    that touched the gain before the loss point, counting the fill session and the next 5 or 10. A day that touched both counts as the loss point.
+    Setups are compared by volatility (20-day average range, in thirds), the only trait that improved the odds on years it was not fitted on;
+    market trend did not. "Similar stocks" are 10 strong-trend stocks of the same day and volatility, bought at the next open with a loss point as far below.
+    The odds are what happened, not a forecast of a gain after costs: a gain touched intraday may not be sold there. Nothing here places an order.
+  </p>
+  <div class="table-wrap">
+  <table class="mv-odds-table">
+    <thead><tr><th>Gain before the loss point</th><th>Setups</th><th>Similar stocks</th><th>Past cases</th>
+      <th title="Out-of-sample: predicted odds in five groups → how often it happened">Calibration (said → happened)</th></tr></thead>
+    <tbody>
+      {% for o in odds_info.rows %}
+      <tr><td>+{{ o.gain }}% within {{ o.window }} sessions</td><td>{{ '%.0f%%' | format(o.p * 100) }}</td>
+        <td>{{ '%.0f%%' | format(o.peer_p * 100) if o.peer_p is not none else '—' }}</td><td>{{ '{:,}'.format(o.n) }}</td><td>{{ o.calibration }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="stat">Live record of the odds shown here (stored the first evening a setup is seen, scored once known):
+    {% if odds_info.forward %}{% for f in odds_info.forward %}+{{ f.gain }}%/{{ f.window }}: said {{ '%.0f%%' | format(f.predicted * 100) }}, happened {{ '%.0f%%' | format(f.happened * 100) }} (n={{ f.n }}){% if not loop.last %}; {% endif %}{% endfor %}
+    {% else %}none scored yet.{% endif %}
+    Model built {{ odds_info.built_at }}.</p>
+  {% endif %}
 {% endblock %}
 
 {% block scripts %}

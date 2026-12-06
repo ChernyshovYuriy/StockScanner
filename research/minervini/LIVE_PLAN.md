@@ -53,3 +53,11 @@ the better mean net per trade in A (to 2018-11-30); B and C reported. Its number
 - **Sector added (2026-12-06).** `sector`/`sector_source` on setups and peers: GICS from BlackRock's dated XIC holdings
   (point in time while a member: 'xic'; the name's XIC sector from another month: 'xic_other'), else Yahoo's today
   ('yahoo', mapped to GICS names, paced). History: XIC alone covers 3,633 of 4,126 setups.
+- **Odds per setup (2026-12-06, owner's request: evidence with a probability, not BUY/SELL; `odds.py`).** Outcomes the
+  owner chose: +2/+3/+5/+10% (+3% "watch closely", +5% "solid") touched before the loss point within 5 and 10 sessions
+  of the fill. Rules fixed before results (docstring). History, 2,050 filled setups: within 5 sessions +2% 59%, +3% 43%,
+  +5% 25%, +10% 7% (peers 54/39/19/5%); within 10: 68/55/37/13% (peers 63/51/31/10%). Volatility is the one feature
+  that passed (e.g. +5%/5 sessions: high third 42%, low third 11%); market trend failed. Out-of-sample calibration
+  within a few points. Caveat: setups are entered on a buy-stop through the pivot, peers at the next open, so part of
+  the gap to peers is the entry mechanic; a touch is not a sale after costs. Live odds are issued once per setup and
+  scored as the forward record.

@@ -21,7 +21,7 @@ from config import MINERVINI_DB_PATH
 from research.breakouts.backtest import XIU
 from research.breakouts.live import BARS, session_at
 from research.minervini import method as mm
-from research.minervini import record
+from research.minervini import odds, record
 from research.minervini.backtest import Study
 from time_utils import market_now, next_trading_day, previous_trading_day
 
@@ -158,20 +158,21 @@ def shift(day: date, n: int) -> date:
 
 # ── Email ────────────────────────────────────────────────────────────────────
 
-def describe(r) -> str:
+def describe(r, o=None) -> str:
     return "\n".join([
         f"{r.ticker}   close {r.close:,.2f}   strength rank {r.rank:.0%}   rest {r.rest} days, {r.depth:.1%} deep, volume {r.dry:.1f}x",
         f"  ENTRY        buy above {r.pivot:,.2f}   ({r.pivot / r.close - 1:+.1%} from the close; not above {mm.DEFAULT.chase * r.pivot:,.2f}; good for {mm.WEEK} sessions)",
         f"  LOSS POINT   {r.stop:,.2f}   ({r.stop / r.pivot - 1:+.1%} from the entry)",
-        f"  TAKE PROFIT  {r.target:,.2f}   (+20%)"])
+        f"  TAKE PROFIT  {r.target:,.2f}   (+20%)"] + (odds.email_lines(o) if o else []))
 
 
 STATES = {"waiting": "waiting for the entry", "bought": "entry hit", "stopped": "entry hit, then the loss point", "target": "entry hit, then +20%", "time": "entry hit, sold at the time limit",
           "expired": "entry not reached in a week", "ran": "opened too far above the entry"}
 
 
-def message(new: pd.DataFrame, others: pd.DataFrame, session: date) -> Tuple[str, str]:
-    body = "\n\n".join(describe(r) for r in new.itertuples())
+def message(new: pd.DataFrame, others: pd.DataFrame, session: date, issued: Optional[Dict] = None) -> Tuple[str, str]:
+    issued = issued or {}
+    body = "\n\n".join(describe(r, issued.get((r.ticker, r.signal))) for r in new.itertuples())
     body += "\n\nBuying higher than the entry: loss point " + f"{mm.DEFAULT.max_risk:.0%} below your price at most (or just under the rest's low), take profit +20%."
     if len(others):
         body += "\n\nEarlier this week (also on the dashboard's Minervini tab):\n" + "\n".join(
@@ -216,6 +217,7 @@ def auto(dry_run: bool = False, path: Path = DB, bars_path: Path = BARS, send: O
             try:                                               # the per-ticker record (record.py); never stops the scan
                 with conn:
                     print(f"record: {record.refresh_live(conn, st, bars[XIU])} setups updated")
+                    print(f"odds: {odds.issue_live(conn)} setups given odds, {odds.score_live(conn)} outcomes scored")
             except Exception as exc:
                 print(f"record not updated: {type(exc).__name__}: {exc}")
         new = pd.read_sql("SELECT * FROM candidates WHERE emailed = 0 ORDER BY signal DESC, rank DESC", conn)
@@ -224,7 +226,7 @@ def auto(dry_run: bool = False, path: Path = DB, bars_path: Path = BARS, send: O
             return 0
         rows = pd.read_sql("SELECT * FROM candidates WHERE emailed = 1 ORDER BY signal DESC, rank DESC", conn)
         others = rows[rows["signal"] >= shift(session, -mm.WEEK).isoformat()]
-        subject, body = message(new, others, session)
+        subject, body = message(new, others, session, odds.read(conn))
         print(subject, body, sep="\n")
         if dry_run:
             return 0

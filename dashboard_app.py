@@ -481,7 +481,7 @@ def create_app() -> Flask:
         if not deferred:
             state = add_live(state)
         return render_template("minervini.html", rows=state["rows"], session=state["session"], error=error,
-                               deferred=deferred, live_at=state.get("live_at"))
+                               deferred=deferred, live_at=state.get("live_at"), odds_info=state.get("odds_info"))
 
     @app.post("/scanner/refresh")
     def scanner_refresh():

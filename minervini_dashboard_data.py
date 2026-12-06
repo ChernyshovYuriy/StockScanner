@@ -16,8 +16,10 @@ statuses that tonight's scan confirms or corrects.
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import date
+from pathlib import Path
 from typing import Dict, List, Optional
 
 from config import MINERVINI_DB_PATH
@@ -26,6 +28,9 @@ from market_data import TodayBar
 from time_utils import last_trading_day_on_or_before, market_now, previous_trading_day
 
 SHOW_SESSIONS = 5
+ODDS_MODEL = Path(__file__).resolve().parent / "research" / "minervini" / "odds_model.json"
+GAINS = (2, 3, 5, 10)                      # research/minervini/odds.py's GAINS and WINDOWS
+WINDOWS = (5, 10)
 
 # state -> (words, dashboard.css badge)
 STATES = {
@@ -59,7 +64,8 @@ def describe(r: Dict) -> Dict:
 
 
 def build_minervini_state() -> Dict:
-    """{"rows": this week's setups, newest first, "session": last scanned session or None}"""
+    """{"rows": this week's setups, newest first, each with its "odds" (odds_cells), "session": last scanned session or None,
+    "odds_info": the evidence behind the odds (odds_info)}"""
     if not MINERVINI_DB_PATH.exists():
         return {"rows": [], "session": None}
     conn = sqlite3.connect(f"file:{MINERVINI_DB_PATH}?mode=ro", uri=True)
@@ -72,9 +78,73 @@ def build_minervini_state() -> Dict:
         rows: List[sqlite3.Row] = conn.execute(
             "SELECT * FROM candidates WHERE signal >= ? OR state = 'bought' OR (state IN ('stopped', 'target', 'time') AND state_date >= ?) "
             "ORDER BY signal DESC, rank DESC", (first, first)).fetchall()
+        issued = read_odds(conn)
+        forward = forward_record(conn)
     finally:
         conn.close()
-    return {"rows": [describe(dict(r)) for r in rows], "session": session}
+    out = []
+    for r in rows:
+        d = describe(dict(r))
+        d["odds"] = odds_cells(issued.get((d["ticker"], d["signal"])))
+        out.append(d)
+    return {"rows": out, "session": session, "odds_info": odds_info(forward)}
+
+
+def read_odds(conn: sqlite3.Connection) -> Dict:
+    """{(ticker, signal): {(gain %, window): row}} from research/minervini/odds.py's forward record; {} before it exists."""
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute("SELECT * FROM odds").fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    out: Dict = {}
+    for r in rows:
+        out.setdefault((r["ticker"], r["signal"]), {})[(round(r["gain"] * 100), r["window"])] = dict(r)
+    return out
+
+
+def odds_cells(o: Optional[Dict]) -> Optional[Dict]:
+    """{window: [(gain %, p, peer_p, tooltip)]} plus the basis words, or None when the setup has no odds."""
+    if not o:
+        return None
+    first = next(iter(o.values()))
+    grp = first.get("grp")
+    basis = f"{first['n']:,} past setups" + (f" of {grp} {first['feature']}" if first.get("feature") and grp not in (None, "all") else "")
+    cells = {}
+    for h in WINDOWS:
+        cells[h] = []
+        for g in GAINS:
+            c = o.get((g, h))
+            if c is None:
+                continue
+            peer = f"; similar stocks the same day {c['peer_p']:.0%}" if c.get("peer_p") is not None else ""
+            span = f" ({c['lo']:.0%}-{c['hi']:.0%})" if c.get("lo") is not None else ""
+            cells[h].append((g, c["p"], c.get("peer_p"), f"+{g}% within {h} sessions, before the loss point: {c['p']:.0%}{span}, {basis}{peer}"))
+    return {"cells": cells, "basis": basis}
+
+
+def forward_record(conn: sqlite3.Connection) -> List[Dict]:
+    try:
+        rows = conn.execute("SELECT gain, window, COUNT(*), AVG(p), AVG(result) FROM odds WHERE result IN (0, 1) AND late = 0 "
+                            "GROUP BY gain, window ORDER BY window, gain").fetchall()
+    except sqlite3.OperationalError:
+        return []
+    return [{"gain": round(g * 100), "window": w, "n": n, "predicted": p, "happened": h} for g, w, n, p, h in rows]
+
+
+def odds_info(forward: List[Dict]) -> Optional[Dict]:
+    """The evidence behind the odds columns: the history's rates (setups and peers), calibration, the live record."""
+    try:
+        model = json.loads(ODDS_MODEL.read_text())
+    except (OSError, ValueError):
+        return None
+    rows = []
+    for m in model["outcomes"].values():
+        cal = m.get("calibration") or []
+        rows.append({"gain": round(m["gain"] * 100), "window": m["window"], "p": m["all"]["p"], "n": m["all"]["n"],
+                     "peer_p": m["all"]["peer_p"], "feature": m["feature"],
+                     "calibration": ", ".join(f"{c['predicted']:.0%}→{c['happened']:.0%}" for c in cal)})
+    return {"rows": rows, "built_at": model["built_at"][:10], "forward": forward}
 
 
 # live state -> (words, badge); "(today)" marks a status the evening scan has not confirmed yet
