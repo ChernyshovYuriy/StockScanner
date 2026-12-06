@@ -5,6 +5,9 @@
     .mv-table th:nth-child(2), .mv-table td:nth-child(2) { text-align: left; }
     .mv-loss { color: var(--sell); }
     .mv-profit { color: var(--hold); }
+    /* Click a row to highlight it (script below), same look as the Scanner tab. */
+    .mv-table tbody tr { cursor: pointer; }
+    .mv-table tbody tr.row-selected td { background: rgba(47, 85, 212, 0.08); }
   </style>
 {% endblock %}
 {% block content %}
@@ -56,7 +59,7 @@
     </thead>
     <tbody>
       {% for r in rows %}
-      <tr>
+      <tr data-ticker="{{ r.ticker }}">
         <td><a href="https://finance.yahoo.com/quote/{{ r.ticker }}" target="_blank" rel="noopener">{{ r.ticker }}</a></td>
         <td><span class="badge {{ r.badge }}">{{ r.words }}</span>{% if r.state_date %} {{ r.state_date }}{% endif %}</td>
         <td>{{ r.signal }}</td>
@@ -77,4 +80,24 @@
   </div>
   {% endif %}
   </div>
+{% endblock %}
+
+{% block scripts %}
+  <script>
+    // Click a row to select it, click it again to clear. Delegated, and re-applied
+    // when dashboard.js swaps in the live section, so the selection survives that.
+    (function () {
+      let selected = null;
+      const apply = () => document.querySelectorAll(".mv-table tbody tr[data-ticker]").forEach(
+        (tr) => tr.classList.toggle("row-selected", tr.dataset.ticker === selected));
+      document.addEventListener("click", (evt) => {
+        const tr = evt.target.closest(".mv-table tbody tr[data-ticker]");
+        if (!tr || evt.target.closest("a")) return;   // the Yahoo link navigates as usual
+        selected = selected === tr.dataset.ticker ? null : tr.dataset.ticker;
+        apply();
+      });
+      const section = document.getElementById("live-section");
+      if (section) new MutationObserver(apply).observe(section.parentNode, { childList: true });
+    })();
+  </script>
 {% endblock %}
