@@ -11,7 +11,7 @@ from research.minervini import method as mm
 from research.minervini import record
 from research.minervini import scan
 from research.minervini.backtest import Study
-from tests.test_minervini_scan import Mail, at, bars, clock, extend, frame, go, leader, market, put, rows  # noqa: F401 (clock: autouse fixture)
+from tests.test_minervini_scan import Mail, at, bars, clock, extend, frame, go, leader, market, offline_sectors, put, rows  # noqa: F401 (autouse fixtures)
 
 
 def db(tmp_path):
@@ -213,3 +213,65 @@ def test_history_picks_what_the_live_scan_emails(tmp_path, clock):
     st = Study(market(**{"A.TO": full}))
     hist = {(t, st.idx[t][k].date().isoformat()) for t, k, _, _ in record.history_items(st) if t == "A.TO" and st.idx[t][k] >= pd.Timestamp(days[0])}
     assert hist and hist == set(zip(rows(tmp_path)["ticker"], rows(tmp_path)["signal"]))
+
+
+# ── Sector ───────────────────────────────────────────────────────────────────
+
+REAL_FILL_YAHOO = record.fill_yahoo                 # the autouse offline fixture replaces it
+
+
+def xic(d, stem, rows):
+    d.mkdir(exist_ok=True)
+    body = "\n".join(f'"{t}","N","{s}","{c}"' for t, s, c in rows)
+    (d / f"{stem}.csv").write_text(f'Fund Holdings as of,"x"\n \nTicker,Name,Sector,Asset Class\n{body}\n')
+
+
+def test_sector_is_point_in_time_from_xic_else_yahoo(tmp_path):
+    d = tmp_path / "xic"
+    xic(d, "20200131", [("RCI.B", "Telecommunication Services", "Equity"), ("A", "Energy", "Equity"), ("Z", "Materials", "Cash")])
+    xic(d, "20201231", [("A", "Materials", "Equity"), ("OLD", "-", "Equity")])
+    s = record.Sectors(d, yahoo={"Y.V": "Basic Materials", "E.TO": "Unknown"})
+    assert s.lookup("RCI-B.TO", "2020-02-10") == ("Communication Services", "xic")       # GICS name, '.' -> '-'
+    assert s.lookup("A.TO", "2020-01-31") == ("Energy", "xic_other")                    # a file is usable from the next day only
+    assert s.lookup("A.TO", "2020-02-03") == ("Energy", "xic")
+    assert s.lookup("A.TO", "2020-06-30") == ("Energy", "xic_other")                     # last file too old: not a member then
+    assert s.lookup("A.TO", "2021-01-04") == ("Materials", "xic")
+    assert s.lookup("Y.V", "2020-02-03") == ("Materials", "yahoo")
+    assert s.lookup("Z.TO", "2020-02-03") == s.lookup("E.TO", "2020-02-03") == s.lookup("OLD.TO", "2021-01-04") == (None, None)
+    assert s.missing(["A.TO", "Y.V", "E.TO", "N.TO"]) == ["N.TO"]
+
+
+def test_yahoo_lookups_are_paced_capped_and_stop_on_failures(monkeypatch):
+    s = record.Sectors(record.Path("/nonexistent"), yahoo={})
+    asked, slept = [], []
+    monkeypatch.setattr(record, "_fetch_sector", lambda t: asked.append(t) or "Energy")
+    REAL_FILL_YAHOO(s, ["A.TO", "B.TO", "C.TO"], limit=2, pause=2.5, sleep=slept.append)
+    assert asked == ["A.TO", "B.TO"] and slept == [2.5] and s.yahoo == {"A.TO": "Energy", "B.TO": "Energy"}
+    monkeypatch.setattr(record, "_fetch_sector", lambda t: asked.append(t) and None)
+    asked.clear()
+    REAL_FILL_YAHOO(s, [f"N{i}.TO" for i in range(20)], sleep=lambda x: None)
+    assert len(asked) == record.SECTOR_FAILS                                              # probably rate-limited: stop
+
+
+def test_the_live_record_carries_sectors(tmp_path, clock, monkeypatch):
+    d = tmp_path / "xic"
+    xic(d, "20261030", [("A", "Industrials", "Equity"), ("B", "Energy", "Equity")])
+    monkeypatch.setattr(record, "XIC_DIR", d)
+    put(tmp_path, market(**{"A.TO": leader()}, **others()))
+    go(tmp_path, Mail())
+    assert (setup_row(tmp_path)["sector"], setup_row(tmp_path)["sector_source"]) == ("Industrials", "xic")
+    c = db(tmp_path)
+    got = {r["peer"]: (r["sector"], r["sector_source"]) for r in c.execute("SELECT * FROM peers")}
+    c.close()
+    assert got["B.TO"] == ("Energy", "xic") and got["C.TO"] == (None, None)
+
+
+def test_assign_sectors_updates_an_existing_record(tmp_path, clock):
+    put(tmp_path, market(**{"A.TO": leader()}))
+    go(tmp_path, Mail())
+    assert setup_row(tmp_path)["sector"] is None
+    c = db(tmp_path)
+    with c:
+        assert record.assign_sectors(c, record.Sectors(record.Path("/nonexistent"), yahoo={"A.TO": "Technology"}), 0) == (1, 0)
+    c.close()
+    assert (setup_row(tmp_path)["sector"], setup_row(tmp_path)["sector_source"]) == ("Information Technology", "yahoo")

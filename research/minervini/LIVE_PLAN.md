@@ -50,3 +50,6 @@ the better mean net per trade in A (to 2018-11-30); B and C reported. Its number
   its peers. Refreshed by each evening scan until complete. Backfilled for every setup the live rule would have emailed
   since 2011 (EODHD, all names): 4,126 setups on 542 names, `data/minervini_history.db` (local). First look: after 20
   sessions the bought setups beat their peers by +0.04% on average (20,198 pairs).
+- **Sector added (2026-12-06).** `sector`/`sector_source` on setups and peers: GICS from BlackRock's dated XIC holdings
+  (point in time while a member: 'xic'; the name's XIC sector from another month: 'xic_other'), else Yahoo's today
+  ('yahoo', mapped to GICS names, paced). History: XIC alone covers 3,633 of 4,126 setups.

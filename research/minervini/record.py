@@ -13,6 +13,10 @@ For each setup (ticker, signal evening), in the same SQLite schema for the live 
   latest possible fill), split-adjusted, not dividend-adjusted, as the source gives them.
 - `market`: per session, XIU's bar, whether XIU is above its rising 200-day average, and how many names were eligible,
   in the trend template, and in a setup that day.
+- `sector` / `sector_source` on setups and peers: GICS sector from BlackRock's monthly XIC holdings (cache/xic_holdings,
+  point in time when the name was a member, 'xic'; else its XIC sector from another month, 'xic_other'), else Yahoo's
+  sector mapped to GICS names ('yahoo', today's classification, asked paced through the shared cache/sector_cache.json:
+  at most LIVE_YAHOO_LIMIT names an evening; `record sectors` to fill or re-assign).
 
 Two databases, one schema:
 - live: data/minervini.db (the scan's own file), filled each evening by scan.auto() from the breakout scan's Yahoo bars;
@@ -22,6 +26,7 @@ Two databases, one schema:
 
     python -m research.minervini.record backfill            # about a minute
     python -m research.minervini.record show ACO-X.TO        # one name's setups (live; --history for the backfill)
+    python -m research.minervini.record sectors --history    # re-assign sectors (--no-yahoo: XIC and cache only)
 """
 from __future__ import annotations
 
@@ -70,10 +75,100 @@ CREATE TABLE IF NOT EXISTS market (
     eligible INTEGER, template INTEGER, setups INTEGER);
 CREATE TABLE IF NOT EXISTS record_meta (key TEXT PRIMARY KEY, value TEXT);
 """
+_SECTOR_COLS = (("sector", "TEXT"), ("sector_source", "TEXT"))
 
 
 def ensure(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    for table in ("setups", "peers"):                     # added 2026-12-06; SQLite has no ADD COLUMN IF NOT EXISTS
+        have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        for col, kind in _SECTOR_COLS:
+            if col not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
+
+
+# ── Sector: GICS from BlackRock's dated XIC holdings, else Yahoo's (mapped to GICS) ─
+
+XIC_DIR = ROOT / "cache" / "xic_holdings"       # monthly files, fetched by research/swing_rank/holdings.py
+XIC_FRESH_DAYS = 62                              # a file at most this old before the signal: a member at the time
+SECTOR_PAUSE = 2.5                               # seconds between Yahoo lookups (owner's rule: <= 0.4 a second)
+SECTOR_FAILS = 5                                 # consecutive failed lookups: stop (probably rate-limited)
+GICS = {"Communication": "Communication Services", "Telecommunication Services": "Communication Services",
+        "Telecommunications": "Communication Services",
+        # Yahoo's names
+        "Basic Materials": "Materials", "Financial Services": "Financials", "Consumer Cyclical": "Consumer Discretionary",
+        "Consumer Defensive": "Consumer Staples", "Healthcare": "Health Care", "Technology": "Information Technology"}
+_NOT_A_SECTOR = {"-", "Other", "Funds", "Cash", "1", "Unknown", ""}
+
+
+class Sectors:
+    """(sector, source) of a ticker on a day. Sources: 'xic' (in an XIC file at most XIC_FRESH_DAYS before the day: a
+    member then, GICS as of then), 'xic_other' (the name's XIC sector from the nearest other file: GICS sectors rarely
+    change), 'yahoo' (Yahoo's sector today, mapped to GICS names; from the shared cache/sector_cache.json)."""
+
+    def __init__(self, xic_dir: Optional[Path] = None, yahoo: Optional[Dict[str, str]] = None):
+        xic_dir = Path(xic_dir if xic_dir is not None else XIC_DIR)
+        rows = []
+        for p in sorted(xic_dir.glob("*.csv")) if xic_dir.exists() else []:
+            x = pd.read_csv(p, skiprows=2, thousands=",")
+            x = x[(x["Asset Class"] == "Equity") & x.Ticker.notna()]
+            rows += [(pd.Timestamp(p.stem), t.replace(".", "-") + ".TO", GICS.get(s, s)) for t, s in zip(x.Ticker.astype(str), x.Sector.astype(str))
+                     if s not in _NOT_A_SECTOR]
+        df = pd.DataFrame(rows, columns=["as_of", "ticker", "sector"]).sort_values("as_of")
+        self.xic = {t: (pd.DatetimeIndex(g.as_of), g.sector.tolist()) for t, g in df.groupby("ticker")}
+        if yahoo is None:
+            from market_data import _load_sector_cache
+            yahoo = _load_sector_cache()
+        self.yahoo = yahoo
+
+    def lookup(self, ticker: str, day) -> Tuple[Optional[str], Optional[str]]:
+        day = pd.Timestamp(day)
+        if ticker in self.xic:
+            dates, secs = self.xic[ticker]
+            j = int(dates.searchsorted(day)) - 1                  # the last file strictly before the day
+            if j >= 0 and (day - dates[j]).days <= XIC_FRESH_DAYS:
+                return secs[j], "xic"
+            near = int(np.argmin(np.abs((dates - day).days)))
+            return secs[near], "xic_other"
+        y = self.yahoo.get(ticker.upper())
+        if y and y not in _NOT_A_SECTOR:
+            return GICS.get(y, y), "yahoo"
+        return None, None
+
+    def missing(self, tickers: Iterable[str]) -> List[str]:
+        """Names with no XIC sector that Yahoo has not been asked about yet."""
+        return sorted({t for t in tickers if t not in self.xic and t.upper() not in self.yahoo})
+
+
+def _fetch_sector(ticker: str) -> Optional[str]:
+    """Yahoo's sector through the shared, cached lookup (market_data); None if the request failed (not cached)."""
+    import market_data
+    s = market_data.DEFAULT_PROVIDER.get_sector(ticker)
+    return s if ticker.upper() in market_data._sector_cache else None
+
+
+def fill_yahoo(sectors: Sectors, tickers: Iterable[str], limit: Optional[int] = None, pause: float = SECTOR_PAUSE,
+               sleep=None) -> int:
+    """Ask Yahoo for the sectors XIC lacks, paced, at most `limit`; stops after SECTOR_FAILS failures in a row.
+    Returns how many were asked. Answers land in the shared cache and in `sectors.yahoo`."""
+    import time
+    sleep = sleep or time.sleep
+    todo = sectors.missing(tickers)[:limit]
+    fails = asked = 0
+    for n, t in enumerate(todo):
+        if n:
+            sleep(pause)
+        asked += 1
+        s = _fetch_sector(t)
+        if s is None:
+            fails += 1
+            if fails >= SECTOR_FAILS:
+                print(f"sector: {fails} Yahoo failures in a row, stopping (asked {asked} of {len(todo)})")
+                break
+            continue
+        fails = 0
+        sectors.yahoo[t.upper()] = s
+    return asked
 
 
 def _f(x) -> Optional[float]:
@@ -197,13 +292,23 @@ def build(st, t: str, k: int, pivot: float, low: float, source: str) -> Tuple[Di
     return row, peers, spans
 
 
-def write(conn: sqlite3.Connection, st, items: Iterable[Tuple[str, int, float, float]], source: str) -> int:
-    """Record (ticker, signal bar, pivot, rest low) items: setups, peers, their bars. Returns how many."""
+def write(conn: sqlite3.Connection, st, items: Iterable[Tuple[str, int, float, float]], source: str,
+          sectors: Optional[Sectors] = None, yahoo_limit: Optional[int] = 0) -> int:
+    """Record (ticker, signal bar, pivot, rest low) items: setups, peers, their bars, and their sectors when `sectors`
+    is given (asking Yahoo for at most `yahoo_limit` names XIC lacks; None: no limit). Returns how many."""
     ensure(conn)
+    built = [build(st, t, k, pivot, low, source) for t, k, pivot, low in items]
+    if sectors is not None:
+        if yahoo_limit != 0:
+            fill_yahoo(sectors, {r["ticker"] for r, _, _ in built} | {p["peer"] for _, ps, _ in built for p in ps}, yahoo_limit)
+        for row, peers, _ in built:
+            row["sector"], row["sector_source"] = sectors.lookup(row["ticker"], row["signal"])
+            for p in peers:
+                p["sector"], p["sector_source"] = sectors.lookup(p["peer"], row["signal"])
     spans: Dict[str, List[Tuple[int, int]]] = {}
     n = 0
-    for t, k, pivot, low in items:
-        row, peers, sp = build(st, t, k, pivot, low, source)
+    for row, peers, sp in built:
+        t = row["ticker"]
         conn.execute(f"INSERT OR REPLACE INTO setups ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
         conn.execute("DELETE FROM peers WHERE ticker = ? AND signal = ?", (t, row["signal"]))
         for p in peers:
@@ -246,10 +351,14 @@ def write_market(conn: sqlite3.Connection, st, xiu: pd.DataFrame) -> None:
 
 # ── Live: the evening scan's candidates ─────────────────────────────────────
 
-def refresh_live(conn: sqlite3.Connection, st, xiu: pd.DataFrame) -> int:
+LIVE_YAHOO_LIMIT = 20          # sector lookups an evening at most (~50 s paced); the rest are asked on later evenings
+
+
+def refresh_live(conn: sqlite3.Connection, st, xiu: pd.DataFrame, sectors: Optional[Sectors] = None) -> int:
     """Record every candidate of the scan whose window is not complete yet (new ones included). Recomputed from tonight's
     bars each evening, so splits and late bars are followed; a complete one is left alone."""
     ensure(conn)
+    sectors = sectors if sectors is not None else Sectors()
     done = {(t, s) for t, s in conn.execute("SELECT ticker, signal FROM setups WHERE complete = 1")}
     items = []
     for t, signal, pivot, low in conn.execute("SELECT ticker, signal, pivot, low FROM candidates").fetchall():
@@ -260,7 +369,7 @@ def refresh_live(conn: sqlite3.Connection, st, xiu: pd.DataFrame) -> int:
         if day not in i:
             continue
         items.append((t, int(i.get_loc(day)), float(pivot), float(low)))
-    n = write(conn, st, items, "live")
+    n = write(conn, st, items, "live", sectors, LIVE_YAHOO_LIMIT)
     write_market(conn, st, xiu)
     conn.execute("INSERT OR REPLACE INTO record_meta VALUES ('live_updated', ?)", (datetime.now().isoformat(timespec="seconds"),))
     return n
@@ -289,7 +398,7 @@ def backfill(path: Path = HISTORY_DB) -> int:
             ensure(conn)
             for table in ("setups", "peers", "bars", "market"):
                 conn.execute(f"DELETE FROM {table}")
-            n = write(conn, st, items, "eodhd")
+            n = write(conn, st, items, "eodhd", Sectors(), yahoo_limit=None)
             write_market(conn, st, data[XIU])
             conn.executemany("INSERT OR REPLACE INTO record_meta VALUES (?, ?)",
                              [("source", "EODHD Canada, all names incl. those that stopped trading (research/quant clean layer)"),
@@ -298,6 +407,21 @@ def backfill(path: Path = HISTORY_DB) -> int:
     finally:
         conn.close()
     return n
+
+
+def assign_sectors(conn: sqlite3.Connection, sectors: Sectors, yahoo_limit: Optional[int] = None) -> Tuple[int, int]:
+    """Re-assign the sectors of an existing record (after new XIC files or Yahoo answers). Returns (setups, peers) with one."""
+    ensure(conn)
+    setups = conn.execute("SELECT ticker, signal FROM setups").fetchall()
+    peers = conn.execute("SELECT ticker, signal, peer FROM peers").fetchall()
+    if yahoo_limit != 0:
+        fill_yahoo(sectors, {t for t, _ in setups} | {p for _, _, p in peers}, yahoo_limit)
+    conn.executemany("UPDATE setups SET sector = ?, sector_source = ? WHERE ticker = ? AND signal = ?",
+                     [(*sectors.lookup(t, s), t, s) for t, s in setups])
+    conn.executemany("UPDATE peers SET sector = ?, sector_source = ? WHERE ticker = ? AND signal = ? AND peer = ?",
+                     [(*sectors.lookup(p, s), t, s, p) for t, s, p in peers])
+    got = lambda table: conn.execute(f"SELECT COUNT(*) FROM {table} WHERE sector IS NOT NULL").fetchone()[0]
+    return got("setups"), got("peers")
 
 
 def show(ticker: str, path: Path) -> int:
@@ -321,10 +445,24 @@ def main(argv: Optional[List[str]] = None) -> int:
     s = sub.add_parser("show", help="one name's recorded setups")
     s.add_argument("ticker")
     s.add_argument("--history", action="store_true")
+    z = sub.add_parser("sectors", help="re-assign sectors (asks Yahoo, paced, for names XIC lacks)")
+    z.add_argument("--history", action="store_true")
+    z.add_argument("--no-yahoo", action="store_true", help="XIC files and the cached Yahoo answers only")
     args = p.parse_args(argv)
     if args.cmd == "backfill":
         n = backfill()
         print(f"{n} setups recorded in {HISTORY_DB}")
+        return 0
+    if args.cmd == "sectors":
+        path = HISTORY_DB if args.history else ROOT / MINERVINI_DB_PATH
+        conn = sqlite3.connect(str(path))
+        try:
+            with conn:
+                a, b = assign_sectors(conn, Sectors(), 0 if args.no_yahoo else None)
+            total = conn.execute("SELECT (SELECT COUNT(*) FROM setups), (SELECT COUNT(*) FROM peers)").fetchone()
+        finally:
+            conn.close()
+        print(f"sectors: {a} of {total[0]} setups, {b} of {total[1]} peer rows in {path}")
         return 0
     return show(args.ticker, HISTORY_DB if args.history else ROOT / MINERVINI_DB_PATH)
 
