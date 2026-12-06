@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the StockScanner Minervini hourly watch at 10:00-15:00 on weekdays (it does nothing when the TSX is closed)
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 10..15:00
+Persistent=false
+Unit=stockscanner-minervini-watch.service
+
+[Install]
+WantedBy=timers.target

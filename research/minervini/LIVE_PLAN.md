@@ -61,3 +61,7 @@ the better mean net per trade in A (to 2018-11-30); B and C reported. Its number
   within a few points. Caveat: setups are entered on a buy-stop through the pivot, peers at the next open, so part of
   the gap to peers is the entry mechanic; a touch is not a sale after costs. Live odds are issued once per setup and
   scored as the forward record.
+- **Hourly watch (2026-12-06, owner's request: `watch.py`).** Weekdays 10:00-15:00 hourly, one batched intraday
+  snapshot of the setups in play; one email per new event (near = within 1% of the entry, entry hit, +3%, +5%, loss
+  point), ticker in the subject, odds in the body. 0.5% was considered: a median setup moves ~0.9% an hour (20-day
+  ATR ~2.3% a day), so a 0.5% band would often be jumped over between checks. Alerts only; the evening scan stays the record.

@@ -143,3 +143,8 @@ journalctl -u stockscanner-breakouts.service -n 100 --no-pager
 # Weekdays 18:20, reads the bars the 17:45 breakout scan saved (cache/breakout_bars.pkl); 21:40 only if they were not there.
 sudo systemctl enable --now stockscanner-minervini.timer
 journalctl -u stockscanner-minervini.service -n 100 --no-pager
+
+# Minervini hourly watch — emails when this week's setups come within 1% of / hit their entry, +3%, +5% or the loss point.
+# Weekdays hourly 10:00-15:00; one batched Yahoo snapshot; each event once per setup; quiet hours send nothing.
+sudo systemctl enable --now stockscanner-minervini-watch.timer
+journalctl -u stockscanner-minervini-watch.service -n 100 --no-pager

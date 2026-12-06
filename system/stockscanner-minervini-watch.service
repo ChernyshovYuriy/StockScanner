@@ -1,0 +1,19 @@
+[Unit]
+Description=StockScanner Minervini hourly watch (emails when this week's setups near or hit their entry, +3%, +5% or the loss point; no capital/positions)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=pi
+WorkingDirectory=/home/pi/dev/stock-scanner
+ExecStart=/usr/bin/python3 -m research.minervini.watch
+Nice=15
+MemoryMax=300M
+OOMScoreAdjust=800
+TimeoutStartSec=600
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
