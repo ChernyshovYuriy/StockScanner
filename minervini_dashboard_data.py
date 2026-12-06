@@ -5,7 +5,9 @@ Read-only assembly of this week's Minervini setups for the dashboard's
 /minervini tab (research/minervini/LIVE_PLAN.md). Same isolation pattern as
 the other *_dashboard_data.py modules: its OWN read-only sqlite3 connection,
 never research/minervini/scan.py's connect(). A setup is shown for five
-sessions after its signal, then it leaves the tab.
+sessions after its signal, then it leaves the tab -- unless it was bought:
+that one stays until it exits (loss point, +20% or the time limit), and an
+exit stays for five sessions after it.
 
 The stored statuses are as of the last evening scan. Between scans,
 add_live() overlays today's intraday prices (one batched 5-min Yahoo read
@@ -33,6 +35,7 @@ STATES = {
     "stopped": ("Loss point hit", "badge-bearish"),
     "expired": ("Not reached in a week", "badge-no_data"),
     "ran": ("Opened too high", "badge-no_data"),
+    "time": ("Sold at time limit", "badge-no_data"),
 }
 
 
@@ -48,6 +51,8 @@ def describe(r: Dict) -> Dict:
     bought = r["state"] == "bought"
     entry = r["entry"] if r["entry"] is not None else r["pivot"]
     done = {"target": r["target"], "stopped": r["stop"]}.get(r["state"], r["last"] if bought else None)
+    if r.get("exit_price") is not None:                    # the actual exit fill (a gap through the stop, the time limit's close)
+        done = r["exit_price"]
     return {**r, "words": words, "badge": badge, "buy": entry, "limit": r["pivot"] * 1.05, "risk_pct": (r["stop"] / entry - 1) * 100,
             "distance_pct": (r["pivot"] / r["last"] - 1) * 100 if r["state"] == "waiting" and r["last"] else None,
             "result_pct": (done / entry - 1) * 100 if done else None}
@@ -63,8 +68,10 @@ def build_minervini_state() -> Dict:
         session: Optional[str] = conn.execute("SELECT MAX(session) FROM runs").fetchone()[0]
         if session is None:
             return {"rows": [], "session": None}
-        rows: List[sqlite3.Row] = conn.execute("SELECT * FROM candidates WHERE signal >= ? ORDER BY signal DESC, rank DESC",
-                                               (first_session_shown(session),)).fetchall()
+        first = first_session_shown(session)
+        rows: List[sqlite3.Row] = conn.execute(
+            "SELECT * FROM candidates WHERE signal >= ? OR state = 'bought' OR (state IN ('stopped', 'target', 'time') AND state_date >= ?) "
+            "ORDER BY signal DESC, rank DESC", (first, first)).fetchall()
     finally:
         conn.close()
     return {"rows": [describe(dict(r)) for r in rows], "session": session}

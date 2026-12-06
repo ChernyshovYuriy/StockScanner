@@ -213,6 +213,39 @@ def test_after_its_week_a_row_is_left_alone(tmp_path, clock):
         assert r["state"] == "expired" and r["last_date"] == "2026-12-02"
 
 
+def test_a_bought_setup_is_followed_past_its_week_until_it_exits(tmp_path, clock):
+    mail, a = Mail(), leader()
+    put(tmp_path, market(**{"A.TO": a}))
+    go(tmp_path, mail)
+    p = rows(tmp_path)["pivot"].iloc[0]
+    a = extend(a, [p * .985, p * 1.01])                         # bought on the 27th
+    at(clock, tmp_path, market(**{"A.TO": a}), "2026-11-27", "2026-11-27")
+    go(tmp_path, mail)
+    a = extend(a, [p * 1.03] * 6)                               # still held past its week (through Dec 7)
+    at(clock, tmp_path, market(**{"A.TO": a}), "2026-12-07", "2026-12-07")
+    go(tmp_path, mail)
+    r = rows(tmp_path).iloc[0]
+    assert r["state"] == "bought" and r["last"] == pytest.approx(p * 1.03) and r["last_date"] == "2026-12-07"
+    a = extend(a, [p * .85])                                    # opens through the loss point
+    at(clock, tmp_path, market(**{"A.TO": a}), "2026-12-08", "2026-12-08")
+    go(tmp_path, mail)
+    r = rows(tmp_path).iloc[0]
+    assert (r["state"], r["state_date"]) == ("stopped", "2026-12-08") and r["exit_price"] == pytest.approx(p * .85)
+
+
+def test_an_old_database_gains_the_exit_column(tmp_path):
+    old = sqlite3.connect(tmp_path / "m.db")
+    old.execute("CREATE TABLE candidates (ticker TEXT NOT NULL, signal TEXT NOT NULL, pivot REAL NOT NULL, low REAL NOT NULL, "
+                "close REAL NOT NULL, rank REAL, rest INTEGER, depth REAL, dry REAL, state TEXT NOT NULL, state_date TEXT, entry REAL, "
+                "stop REAL NOT NULL, target REAL NOT NULL, last REAL, last_date TEXT, expires TEXT, emailed INTEGER NOT NULL DEFAULT 0, "
+                "found_at TEXT NOT NULL, PRIMARY KEY (ticker, signal))")
+    old.close()
+    for _ in range(2):
+        conn = scan.connect(tmp_path / "m.db")
+        assert "exit_price" in {r[1] for r in conn.execute("PRAGMA table_info(candidates)")}
+        conn.close()
+
+
 def test_a_split_is_followed(tmp_path, clock):
     a = leader()
     put(tmp_path, market(**{"A.TO": a}))
@@ -319,6 +352,27 @@ def test_tab_shows_one_week(tab):
     conn.close()
     s = dash.build_minervini_state()
     assert s["session"] == "2026-11-25" and [r["ticker"] for r in s["rows"]] == [f"T{k}.TO" for k in range(6)]
+
+
+def test_tab_keeps_a_bought_setup_until_it_exits(tab):
+    conn = scan.connect(tab / "m.db")
+    old, recent = CAL[-30].date().isoformat(), CAL[-2].date().isoformat()
+    for t, state, state_date in [("HELD.TO", "bought", old), ("STOP.TO", "stopped", recent), ("GONE.TO", "target", CAL[-10].date().isoformat()),
+                                 ("EXP.TO", "expired", recent)]:
+        conn.execute("INSERT INTO candidates (ticker, signal, pivot, low, close, rank, rest, state, state_date, entry, stop, target, last, "
+                     "exit_price, found_at) VALUES (?, ?, 100, 95, 98, .9, 8, ?, ?, 100, 95, 120, 98, ?, '')",
+                     (t, old, state, state_date, 93. if state == "stopped" else None))
+    conn.execute("INSERT INTO runs VALUES ('2026-11-25', '')")
+    conn.commit()
+    conn.close()
+    rows = {r["ticker"]: r for r in dash.build_minervini_state()["rows"]}
+    assert set(rows) == {"HELD.TO", "STOP.TO"}
+    assert rows["STOP.TO"]["result_pct"] == pytest.approx(-7.)    # the gap fill, not the loss point
+
+
+def test_tab_time_limit_exit():
+    r = dash.describe({"state": "time", "entry": 100., "pivot": 100., "stop": 95., "target": 120., "last": 130., "exit_price": 110.})
+    assert r["words"] == "Sold at time limit" and r["result_pct"] == pytest.approx(10.)
 
 
 @pytest.mark.parametrize("state,entry,last,result,distance", [

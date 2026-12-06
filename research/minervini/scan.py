@@ -1,7 +1,7 @@
 """
 Every evening: Canadian stocks that meet Minervini's setup within 3% of the pivot, emailed with entry, loss point
 and take profit (LIVE_PLAN.md). No orders, no positions, no capital. Own database, data/minervini.db, shown on the
-dashboard's /minervini tab for one week. Reads the bars the breakout scan saved; asks Yahoo for nothing.
+dashboard's /minervini tab for one week, and a bought one until it exits (loss point, +20% or the time limit). Reads the bars the breakout scan saved; asks Yahoo for nothing.
 
     python -m research.minervini.scan auto             # the Pi's timer
     python -m research.minervini.scan auto --dry-run   # print, write and send nothing
@@ -50,6 +50,8 @@ def connect(path: Path = DB) -> sqlite3.Connection:
             found_at TEXT NOT NULL, PRIMARY KEY (ticker, signal));
         CREATE TABLE IF NOT EXISTS runs (session TEXT PRIMARY KEY, finished_at TEXT NOT NULL);
     """)
+    if "exit_price" not in {r[1] for r in conn.execute("PRAGMA table_info(candidates)")}:
+        conn.execute("ALTER TABLE candidates ADD COLUMN exit_price REAL")       # the fill of the exit, once there is one
     return conn
 
 
@@ -102,12 +104,13 @@ def follow(a: Dict[str, np.ndarray], t: int, pivot: float, low: float) -> Dict:
     """What has happened to an order placed after bar t, on the bars so far."""
     stop, target = levels(pivot, low)
     state, k, price = mm.order(a, np.ones(len(a["Open"]), bool), t, pivot, low, cancel=False)
-    out = {"state": state, "bar": k if state != "waiting" else None, "entry": price, "stop": stop, "target": target}
+    out = {"state": state, "bar": k if state != "waiting" else None, "entry": price, "stop": stop, "target": target, "exit": None}
     if state == "bought":
         out["stop"], out["target"] = mm.initial_stop(price, low), 1.20 * price
         x = mm.leave(a, k, price, out["stop"], "t20")
-        if x["why"] in ("stop", "target"):
-            out["state"], out["bar"] = {"stop": "stopped", "target": "target"}[x["why"]], x["end"]
+        if x["why"] in ("stop", "target", "time"):
+            out["state"], out["bar"] = {"stop": "stopped", "target": "target", "time": "time"}[x["why"]], x["end"]
+            out["exit"] = x["legs"][-1][2]
     return out
 
 
@@ -116,20 +119,21 @@ def sessions_between(cal: pd.DatetimeIndex, a: str, b: date) -> int:
 
 
 def update(conn: sqlite3.Connection, st: Study, session: date) -> None:
-    """States of the setups still in their week."""
+    """States of the setups still in their week, and of the bought ones until they exit."""
     cal = st.m.cal
-    rows = conn.execute("SELECT ticker, signal, pivot, low, close FROM candidates").fetchall()
-    for t, signal, pivot, low, close in rows:
-        if not 0 < sessions_between(cal, signal, session) <= mm.WEEK or t not in st.a or pd.Timestamp(signal) not in st.idx[t]:
+    rows = conn.execute("SELECT ticker, signal, pivot, low, close, state FROM candidates").fetchall()
+    for t, signal, pivot, low, close, state in rows:
+        age = sessions_between(cal, signal, session)
+        if not (0 < age <= mm.WEEK or (age > 0 and state == "bought")) or t not in st.a or pd.Timestamp(signal) not in st.idx[t]:
             continue
         i, a = st.idx[t], st.a[t]
         k = i.get_loc(pd.Timestamp(signal))
         f = a["Close"][k] / close                              # a split since then
         x = follow(a, k, pivot * f, low * f)
-        conn.execute("UPDATE candidates SET pivot = ?, low = ?, close = ?, state = ?, state_date = ?, entry = ?, stop = ?, target = ?, last = ?, "
-                     "last_date = ? WHERE ticker = ? AND signal = ?",
+        conn.execute("UPDATE candidates SET pivot = ?, low = ?, close = ?, state = ?, state_date = ?, entry = ?, stop = ?, target = ?, exit_price = ?, "
+                     "last = ?, last_date = ? WHERE ticker = ? AND signal = ?",
                      (pivot * f, low * f, close * f, x["state"], None if x["bar"] is None else i[x["bar"]].date().isoformat(), x["entry"],
-                      x["stop"], x["target"], float(a["Close"][-1]), i[-1].date().isoformat(), t, signal))
+                      x["stop"], x["target"], x["exit"], float(a["Close"][-1]), i[-1].date().isoformat(), t, signal))
 
 
 def is_new(conn: sqlite3.Connection, cal: pd.DatetimeIndex, c: Dict) -> bool:
@@ -161,7 +165,7 @@ def describe(r) -> str:
         f"  TAKE PROFIT  {r.target:,.2f}   (+20%)"])
 
 
-STATES = {"waiting": "waiting for the entry", "bought": "entry hit", "stopped": "entry hit, then the loss point", "target": "entry hit, then +20%",
+STATES = {"waiting": "waiting for the entry", "bought": "entry hit", "stopped": "entry hit, then the loss point", "target": "entry hit, then +20%", "time": "entry hit, sold at the time limit",
           "expired": "entry not reached in a week", "ran": "opened too far above the entry"}
 
 
