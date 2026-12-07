@@ -107,3 +107,24 @@ The scheduled Core Monitor and its dashboard count holding days by TSX sessions 
 The Core pre-close loader removes today's partial daily row before writing its cache. The standard daily backtest still models decisions on completed daily closes. A pre-close replay can pass the evaluation session and an intraday snapshot to the shared signal calculation. EODHD regression tests use daily prices as snapshot fixtures, so they verify the cutoff and holding-count behavior.
 
 Existing shared cache rows have no completion metadata. This change filters the current-session row and prevents new partial writes by the Core pre-close loader. It does not establish the provenance of older cached rows.
+
+### Candidate-selection pilot on the recorded queues
+
+Run `.venv/bin/python -m analysis.monitor_eodhd_entry_replay` from the repository root. The script uses the local Core intent ledger and EODHD daily bars. It compares one independently sized entry opportunity per signal date, using the next session's open and the same close-signal/next-open exit rule for every entry variant. It uses the stored intent priority as the baseline and checks the three proposed variants independently. Relative strength uses 63 XIU sessions and the existing 20-session dollar-volume minimum.
+
+There were 30 recorded dates with competing candidates. October 12, 2026 had no XIU session, leaving 29 dates. Mean net return uses all 29 opportunities, with zero for a skipped date. Excess return compares each entered stock to XIU over the same holding period and averages only entered trades. The realistic case applies 10 basis points per stock side and 2 per XIU side. The adverse case doubles those costs.
+
+| Entry rule | Realistic trades | Realistic mean net per date | Realistic mean excess vs XIU | Adverse mean excess vs XIU | Open positions with stale end marks |
+|---|---:|---:|---:|---:|---:|
+| Stored priority | 29 | +0.759% | −1.092% | −1.250% | 1 |
+| Require the open at or above the planned trigger | 27 | +1.454% | +0.314% | +0.154% | 1 |
+| Rank by relative strength versus XIU | 29 | +1.442% | −0.262% | −0.436% | 7 |
+| Exclude EMA21 pullbacks | 12 | −0.353% | −3.800% | −3.956% | 0 |
+
+The trigger screen is the first candidate for an untouched test. Its average net improvement was 0.695 percentage points per opportunity under realistic costs. Relative strength improved on stored priority on this sample, but lagged matched XIU and depended on more stale end marks. Review those marks before drawing conclusions. Excluding EMA21 reduced the number of opportunities and performed poorly on this sample.
+
+This pilot reuses recorded queues from a previously reviewed paper period and uses the opening print as a proxy for entry. Opportunities may overlap. It has no shared portfolio cash, slot, sector, or XIU-parking constraints, and it cannot establish portfolio exposure or drawdown. No live rule is promoted from these numbers. [Entry replay](../analysis/monitor_eodhd_entry_replay.py)
+
+### Exit replay rerun on main
+
+The existing fixed-entry EODHD replay reproduced its results on 32 eligible entries. The resting-stop variant improved modeled stock P&L by $29.28 at realistic costs but still lagged matched XIU. The 1R giveback variant performed worse. These results do not support switching exits. The untouched portfolio comparison and precise 9:45 and 3:50 timing tests remain open. [Exit replay](../analysis/monitor_eodhd_exit_replay.py)
