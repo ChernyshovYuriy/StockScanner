@@ -226,7 +226,7 @@ def test_drop_stale_sell_rows():
     assert [r["ticker"] for r in drop_stale_sell_rows(rows, TODAY)] == ["A.TO"]
 
 
-def _run_pre_close(monkeypatch, tmp_path, last_bar_day: str):
+def _run_pre_close(monkeypatch, tmp_path, last_bar_day: str, real_session_check: bool = False):
     """Run position_monitor.main() in pre-close mode, offline, with one
     position far below its stop and the snapshot unavailable, so the price
     comes from the daily bars whose last bar is `last_bar_day`."""
@@ -246,7 +246,8 @@ def _run_pre_close(monkeypatch, tmp_path, last_bar_day: str):
     monkeypatch.setattr(pm, "acquire_lock", lambda service: (tmp_path / "lock", _Lock()))
     monkeypatch.setattr(pm, "init_db", lambda: None)  # keep the test DB, not data/trading.db
     monkeypatch.setattr(pm, "log", lambda *a, **k: None)
-    monkeypatch.setattr(pm, "is_market_open", lambda: True)
+    if not real_session_check:
+        monkeypatch.setattr(pm, "is_market_open", lambda: True)
     monkeypatch.setattr(pm, "fetch_intraday_snapshot", lambda t: None)
     monkeypatch.setattr(pm, "load_or_fetch_data", lambda t, start: df)
     monkeypatch.setattr(pm, "LOGS_PATH", tmp_path)
@@ -258,6 +259,15 @@ def _run_pre_close(monkeypatch, tmp_path, last_bar_day: str):
 
 def test_pre_close_does_not_sell_on_yesterdays_bar(monkeypatch, tmp_path):
     _run_pre_close(monkeypatch, tmp_path, last_bar_day="2026-05-13")
+    assert len(get_open_positions()) == 1
+    assert get_cash() == pytest.approx(1_000.0)
+
+
+def test_no_sell_after_christmas_eve_early_close(monkeypatch, tmp_path):
+    """TSX closes at 13:00 on 2026-12-24, so the 15:50 run is after the close:
+    a position far below its stop must stay open, cash untouched."""
+    set_backtest_clock(datetime(2026, 12, 24, 15, 50, tzinfo=TSX_TZ))
+    _run_pre_close(monkeypatch, tmp_path, last_bar_day="2026-12-24", real_session_check=True)
     assert len(get_open_positions()) == 1
     assert get_cash() == pytest.approx(1_000.0)
 

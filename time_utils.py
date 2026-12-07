@@ -100,11 +100,20 @@ TSX_HOLIDAYS: frozenset = frozenset({
     "2027-12-28",  # Boxing Day (observed; Dec 26 is a Sunday)
 })
 
+# TSX early closes: date -> close time in minutes past midnight ET, from TMX's
+# yearly holiday operating schedule. Maintain yearly with TSX_HOLIDAYS -- a
+# missing date leaves the 16:00 close, so a 15:45/15:50 service would record
+# buys, sells or parking after the real close.
+TSX_EARLY_CLOSES: dict = {
+    "2026-12-24": 13 * 60,  # Christmas Eve, TSX/TSXV close 13:00 ET (TMX, 2026-12-02)
+}
+
 
 def is_market_open(tz: ZoneInfo = TSX_TZ) -> bool:
     """
     Return True only when the TSX is in its regular session *right now*:
-    a weekday, within 09:30-16:00 ET, and not a TSX holiday.
+    a weekday, within 09:30-16:00 ET (or that day's TSX_EARLY_CLOSES time),
+    and not a TSX holiday.
 
     Used as a safety guard so the scheduled services never transact on stale
     data when triggered outside trading hours (e.g. a systemd Persistent
@@ -114,10 +123,11 @@ def is_market_open(tz: ZoneInfo = TSX_TZ) -> bool:
     now = market_now(tz)
     if now.weekday() >= 5:  # Saturday=5, Sunday=6
         return False
-    if now.strftime(ISO_DATE_EXTENDED) in TSX_HOLIDAYS:
+    day = now.strftime(ISO_DATE_EXTENDED)
+    if day in TSX_HOLIDAYS:
         return False
     minutes = now.hour * 60 + now.minute
-    return _MARKET_OPEN_MINUTES <= minutes < _MARKET_CLOSE_MINUTES
+    return _MARKET_OPEN_MINUTES <= minutes < TSX_EARLY_CLOSES.get(day, _MARKET_CLOSE_MINUTES)
 
 
 def previous_trading_day(day: "date_cls") -> "date_cls":

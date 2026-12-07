@@ -609,6 +609,22 @@ class TestIsMarketOpen:
         self._pin(2026, 7, 1, 11, 0)  # Canada Day — weekday, in-hours, but closed
         assert is_market_open() is False
 
+    @pytest.mark.parametrize("hh,mm,want", [
+        (12, 59, True),    # Christmas Eve 2026 still in session
+        (13, 0, False),    # TSX early close, 13:00 exclusive
+        (15, 45, False),   # kangaroo_buy's slot
+        (15, 50, False),   # every monitor's pre-close slot
+    ])
+    def test_early_close_on_christmas_eve(self, hh, mm, want):
+        from time_utils import is_market_open
+        self._pin(2026, 12, 24, hh, mm)
+        assert is_market_open() is want
+
+    def test_day_before_early_close_is_a_full_session(self):
+        from time_utils import is_market_open
+        self._pin(2026, 12, 23, 15, 50)
+        assert is_market_open() is True
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # virtual_buy — market-hours guard
