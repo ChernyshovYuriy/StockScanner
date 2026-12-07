@@ -109,13 +109,13 @@ def test_momentum_marks_below_stop_intent_skipped(tmp_path, monkeypatch):
     assert row == ("SKIPPED", "price_below_stop")
 
 
-def _backtest_buy(next_open: float):
+def _backtest_buy(next_open: float, **cfg_kw):
     days = pd.bdate_range("2026-05-01", periods=10)
     df = pd.DataFrame({"Open": 42.50, "High": 43.0, "Low": 42.0, "Close": 42.50,
                        "Volume": 1_000}, index=days)
     df.iloc[-1, df.columns.get_loc("Open")] = next_open
     portfolio = PortfolioState(10_000.0)
-    cfg = BacktestConfig(tickers=["AAA"], sizing="live", max_positions=1, risk_pct=1.0)
+    cfg = BacktestConfig(tickers=["AAA"], sizing="live", max_positions=1, risk_pct=1.0, **cfg_kw)
     bought = _execute_buys([{"ticker": "AAA", "entry": 42.50, "stop": 35.00}], portfolio,
                            HistoricalSliceProvider({"AAA": df}), days[-2], days[-1].date(), cfg)
     return bought, portfolio
@@ -199,3 +199,16 @@ def test_monitor_still_sells_on_todays_bar(monkeypatch, tmp_path, name):
     MONITORS[name](monkeypatch, tmp_path, "2026-05-14")
     assert get_open_positions_df().empty
     assert get_cash() > 1_000.0
+
+
+@pytest.mark.parametrize("next_open,expected", [(42.49, []), (42.50, ["AAA"]), (45.00, ["AAA"])])
+def test_backtest_skip_below_trigger(next_open, expected):
+    """skip_below_trigger skips a fill under the planned entry; at or above it buys."""
+    bought, _ = _backtest_buy(next_open, skip_below_trigger=True)
+    assert bought == expected
+
+
+def test_backtest_buys_below_trigger_by_default():
+    """Default (live parity): a fill under the planned entry but above the stop still buys."""
+    bought, _ = _backtest_buy(40.00)
+    assert bought == ["AAA"]

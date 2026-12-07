@@ -157,6 +157,10 @@ class BacktestConfig:
     # Set to match the live GAP_FILTER_PCT in config.py (None — disabled — since
     # 2026-07; was 2.0 before the fixed-value head-to-head showed it hurt).
     gap_filter_pct: Optional[float] = None
+    # Skip a buy whose next open is below the intent's planned entry (the
+    # trigger), i.e. a reclaim/breakout that hasn't happened at the fill.
+    # False (default) = buy at the open regardless, matching live.
+    skip_below_trigger: bool = False
 
     # Live-parity position cap: max concurrent open positions.
     # None = unlimited (pre-2026-07 backtest behaviour, cash is the only limit).
@@ -1031,6 +1035,10 @@ def _execute_buys(
         if cfg.gap_filter_pct is not None:
             planned = intent.get("entry", 0.0)
             if planned and planned > 0 and price > planned * (1 + cfg.gap_filter_pct / 100):
+                continue
+        if cfg.skip_below_trigger:
+            planned = intent.get("entry", 0.0)
+            if planned and planned > 0 and price < planned:
                 continue
         open_price = price
         commission = cfg.commission_per_order if cfg.costs_enabled else 0.0
