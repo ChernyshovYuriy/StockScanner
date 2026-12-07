@@ -151,3 +151,23 @@ One portfolio test, run once. Its result decides the rule, and the period is not
 - **Known biases.** Old prices are split-adjusted, so the universe's $ price thresholds read old as-traded prices slightly differently. The open is the fill (live buys at 9:45). Stock dividends are credited as cash at the sell, not reinvested.
 
 Script: [core_below_trigger_eodhd.py](../analysis/core_below_trigger_eodhd.py).
+
+### Result of the untouched test (run 2026-12-07)
+
+1,114 names, 452 weekly screens, 2,259 sessions. Results: `reports/core_below_trigger/`.
+
+**Decision 1: the rule is not adopted.** Over 36 quarters, skipping buys below the trigger changed returns by +0.29 points a quarter (ahead in 20 of 36, p = 0.23), and drawdowns were slightly deeper (−0.22 points, shallower in only 10 of 36, p = 0.085). Over the full run it made fewer trades (578 vs 600) and less money. Live stays as it is.
+
+| Full run, 2012–2020 | Return | Per year | Max drawdown | Sharpe | Trades |
+|---|---:|---:|---:|---:|---:|
+| Current rule, realistic costs | +151.0% | 10.8% | −31.0% | 0.81 | 600 |
+| Current rule, adverse costs | +127.6% | 9.6% | −31.2% | 0.73 | 599 |
+| Skip below trigger, realistic | +126.6% | 9.6% | −30.8% | 0.72 | 578 |
+| Skip below trigger, adverse | +128.3% | 9.7% | −30.7% | 0.72 | 571 |
+| XIU total return | +93.2% | 7.6% | −35.5% | 0.56 | |
+
+The variant does slightly better under adverse costs than under realistic ones. A different cost changes which trades fit, and the paths diverge; that is a measure of how noisy a single full run is (about ±1 point a year).
+
+**Decision 2: on this period the overlay justifies itself.** The current rule's annualized return after costs, 10.8% (9.6% with adverse costs), is above XIU's total return of 7.6%. Its drawdown and Sharpe ratio are also better. By quarter it was ahead of XIU in 23 of 36 (mean +2.84% vs +1.90%, p = 0.038). This was not a pre-registered test, so read it as descriptive. By year it led in 2012, 2014, 2017, 2018 and 2020, was level in 2013, 2015 and 2019, and lagged in 2016 (+16.7% vs +21.4%). It is not one trade: the top five trades are 37% of the profit, and all are ordinary names (EQB, SJ, BN, HSE, DOL). One bad-data trade (BIP.TO's 3-for-2 split, 2016-09) costs the sleeve about $1,300.
+
+**How this fits the earlier evidence.** The same sleeve trailed XIU badly over 2022-10 to 2026-10 (+22% vs +110%, Yahoo point-in-time universe) and in the live paper record. So the overlay beat a weak index decade (XIU 7.6% a year) and lagged a strong large-cap run. That is period dependence, not a stable edge in either direction. The pre-registered rule says keep it, so the core sleeve keeps running unchanged as a paper sleeve, and no further entry tuning is planned.
