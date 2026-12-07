@@ -453,11 +453,46 @@ class TestIsMarketInUptrend:
         result = _is_market_in_uptrend("XIU.TO")
         assert isinstance(result, bool)
 
-    def test_permissive_on_bad_ticker(self):
-        """Non-existent ticker should return True (fail-open)."""
+    def test_closed_on_bad_ticker(self):
+        """Non-existent ticker should return False (fail-closed: no new buys)."""
         from auto_pipeline import _is_market_in_uptrend
         result = _is_market_in_uptrend("DOES_NOT_EXIST_TICKER_XYZ.TO")
-        assert result is True
+        assert result is False
+
+
+def _regime_bars(closes):
+    idx = pd.bdate_range("2025-01-01", periods=len(closes))
+    return pd.DataFrame({"Close": closes}, index=idx)
+
+
+def _raise(*_a, **_k):
+    raise RuntimeError("feed down")
+
+
+_REGIME_CASES = [
+    ("none", lambda *a, **k: None, False),
+    ("empty", lambda *a, **k: pd.DataFrame(), False),
+    ("short history", lambda *a, **k: _regime_bars([100.0] * 150), False),
+    ("error", _raise, False),
+    ("uptrend", lambda *a, **k: _regime_bars([100.0] * 199 + [110.0]), True),
+    ("downtrend", lambda *a, **k: _regime_bars([100.0] * 199 + [90.0]), False),
+]
+
+
+class TestRegimeFailsClosed:
+    """Both live regime gates allow new buys only on a verified uptrend."""
+
+    @pytest.mark.parametrize("name,fetch,expected", _REGIME_CASES, ids=[c[0] for c in _REGIME_CASES])
+    def test_pipeline_gate(self, monkeypatch, name, fetch, expected):
+        import auto_pipeline
+        monkeypatch.setattr(auto_pipeline.DEFAULT_PROVIDER, "get", fetch)
+        assert auto_pipeline._is_market_in_uptrend("XIU.TO") is expected
+
+    @pytest.mark.parametrize("name,fetch,expected", _REGIME_CASES, ids=[c[0] for c in _REGIME_CASES])
+    def test_main_gate(self, monkeypatch, name, fetch, expected):
+        import main
+        monkeypatch.setattr(main.DEFAULT_PROVIDER, "get", fetch)
+        assert getattr(main, "__check_regime")() is expected
 
 
 # ─────────────────────────────────────────────────────────────────────────────

@@ -41,7 +41,8 @@ def _run_main(monkeypatch, tmp_path, when: datetime) -> list:
 
     monkeypatch.setattr("concurrent_utils.acquire_lock", lambda service: (tmp_path / "lock", _Lock()))
     monkeypatch.setattr("log_utils.log", lambda *a, **k: None)
-    monkeypatch.setattr("market_data.DEFAULT_PROVIDER.get", lambda *a, **k: None)  # regime -> default BULL
+    uptrend = pd.DataFrame({"Close": [100.0] * 199 + [110.0]}, index=pd.bdate_range("2025-01-01", periods=200))
+    monkeypatch.setattr("market_data.DEFAULT_PROVIDER.get", lambda *a, **k: uptrend)  # regime -> verified BULL
     monkeypatch.setattr("canadian_stock_screener.DataManager", lambda *a, **k: None)
     monkeypatch.setattr("canadian_stock_screener.StockScreener", _Screener)
     monkeypatch.setattr("auto_pipeline.run_pipeline", lambda cfg: calls.append("pipeline"))

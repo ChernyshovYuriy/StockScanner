@@ -700,8 +700,8 @@ def _is_market_in_uptrend(benchmark: str, sma_period: int = 200) -> bool:
     """
     Return True when benchmark last close >= its sma_period-day SMA.
     Uses XIU.TO (TSX 60 ETF) as the TSX proxy by default.
-    Returns True (permissive) on any data failure so a bad Yahoo fetch never
-    blocks the whole pipeline.
+    Returns False (no new buys) on any data failure: an uptrend must be
+    verified, never assumed from a bad Yahoo fetch.
 
     Fetches via market_data.DEFAULT_PROVIDER (live mode only — the
     backtester has its own _is_market_in_uptrend in backtest_runner.py that
@@ -711,14 +711,14 @@ def _is_market_in_uptrend(benchmark: str, sma_period: int = 200) -> bool:
     try:
         df = DEFAULT_PROVIDER.get(benchmark, as_of=pd.Timestamp.now())
         if df is None or df.empty:
-            print(f"  {Fore.YELLOW}[regime] No data for {benchmark} — filter disabled{Style.RESET_ALL}")
-            return True
+            print(f"  {Fore.YELLOW}[regime] No data for {benchmark} — treating as downtrend{Style.RESET_ALL}")
+            return False
         if isinstance(df.columns, pd.MultiIndex):
             df.columns = df.columns.get_level_values(0)
         close = df["Close"].dropna()
         if len(close) < sma_period:
-            print(f"  {Fore.YELLOW}[regime] Insufficient history for {benchmark} — filter disabled{Style.RESET_ALL}")
-            return True
+            print(f"  {Fore.YELLOW}[regime] Insufficient history for {benchmark} — treating as downtrend{Style.RESET_ALL}")
+            return False
         sma = float(close.rolling(sma_period).mean().iloc[-1])
         last = float(close.iloc[-1])
         uptrend = last >= sma
@@ -726,8 +726,8 @@ def _is_market_in_uptrend(benchmark: str, sma_period: int = 200) -> bool:
         print(f"  [regime] {benchmark}: last={last:.2f}  SMA{sma_period}={sma:.2f}  → {status}{Style.RESET_ALL}")
         return uptrend
     except Exception as exc:
-        print(f"  {Fore.YELLOW}[regime] Error checking {benchmark}: {exc} — filter disabled{Style.RESET_ALL}")
-        return True
+        print(f"  {Fore.YELLOW}[regime] Error checking {benchmark}: {exc} — treating as downtrend{Style.RESET_ALL}")
+        return False
 
 
 # ─────────────────────────────────────────────────────────────────────────────

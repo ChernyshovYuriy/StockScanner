@@ -128,3 +128,12 @@ This pilot reuses recorded queues from a previously reviewed paper period and us
 ### Exit replay rerun on main
 
 The existing fixed-entry EODHD replay reproduced its results on 32 eligible entries. The resting-stop variant improved modeled stock P&L by $29.28 at realistic costs but still lagged matched XIU. The 1R giveback variant performed worse. These results do not support switching exits. The untouched portfolio comparison and precise 9:45 and 3:50 timing tests remain open. [Exit replay](../analysis/monitor_eodhd_exit_replay.py)
+
+### Decisions on the strategy challenges (2026-12-07)
+
+These respond to the three points in the strategy-choices note.
+
+- **Missing regime data.** Both live regime gates (`main.py` and `auto_pipeline._is_market_in_uptrend()`) now treat missing, short or failed XIU.TO data as a downtrend, so no new buys. A missed evening only skips that evening's intents; open positions are unaffected.
+- **XIU parking vs the regime filter.** The core sleeve is an XIU core with a stock-picking overlay. Parking stays independent of the 200-day filter, which gates only new stock buys. This is the backtested `xiu_always` mode (+8.9 points a year over idle cash, 14/16 folds). Leaving XIU below the 200-day average is market timing, which has not been tested here; it needs its own backtest before any change.
+- **Sizing caps.** The stop overshoot is real: 19 of 29 live stop exits lost more than the planned risk (median −1.15R, worst −2.53R, WCP.TO 2026-11-02). An intraday stop was already rejected (2026-07 A/B). A per-name cap on total equity plus a cap on combined open risk is untested. It is worth one backtest on the point-in-time universe, judged on drawdown, and only if the sleeve is kept long term.
+- **Ranking and EMA21.** Not pursued. Related ideas already failed (a stricter pullback confirmation in 2026-07, relative-strength rotation, the VCP score). The recorded-queue pilot does not change that: only 9 of 29 dates pick differently, and one swap (KEL.TO for KXS.TO, 2026-10-15) is 1.2 times the whole gain.

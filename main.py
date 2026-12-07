@@ -32,19 +32,21 @@ def __check_regime() -> bool:
     This avoids opening new long positions into a declining market — the
     single biggest cause of losses in the 2022-2023 backtest period.
 
-    Returns True (bull / allow trades) on any data error so a transient
-    network failure never silently prevents the system from running.
+    Returns False (no new buys) when the benchmark data is missing, too short
+    or fails to load: a bullish reading must be verified, never assumed.
+    Existing positions are unaffected, and a missed evening only skips that
+    evening's intents.
     """
     try:
         df = DEFAULT_PROVIDER.get(BENCHMARK, as_of=pd.Timestamp.now())
         if df is None or df.empty:
-            print(f"{Fore.YELLOW}  Regime check: no data for {BENCHMARK} — defaulting to BULL{Style.RESET_ALL}")
-            return True
+            print(f"{Fore.YELLOW}  Regime check: no data for {BENCHMARK} — treating as BEAR (no new buys){Style.RESET_ALL}")
+            return False
 
         close = df["Close"].squeeze().dropna()
         if len(close) < REGIME_SMA_PERIOD:
-            print(f"{Fore.YELLOW}  Regime check: insufficient history — defaulting to BULL{Style.RESET_ALL}")
-            return True
+            print(f"{Fore.YELLOW}  Regime check: insufficient history — treating as BEAR (no new buys){Style.RESET_ALL}")
+            return False
 
         sma200 = float(close.rolling(REGIME_SMA_PERIOD).mean().iloc[-1])
         last = float(close.iloc[-1])
@@ -58,8 +60,8 @@ def __check_regime() -> bool:
         return in_bull
 
     except Exception as e:
-        print(f"{Fore.YELLOW}  Regime check failed ({e}) — defaulting to BULL{Style.RESET_ALL}")
-        return True
+        print(f"{Fore.YELLOW}  Regime check failed ({e}) — treating as BEAR (no new buys){Style.RESET_ALL}")
+        return False
 
 
 # ─────────────────────────────────────────────────────────────────────────────
