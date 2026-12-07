@@ -795,3 +795,51 @@ def test_small_helpers():
     assert "trail=2.5" in ExitParams().summary()
     assert pm.trading_days_since_entry(pd.DataFrame(), pd.Timestamp("2026-11-23")) == 0
     assert pm.execute_virtual_sells([]) == {"funds_before": 0.0, "funds_after": 0.0, "funds_gained": 0.0}
+
+
+def test_session_closes_during_quote_collection(eod, run):
+    set_cash(500.0)
+    _open(OPEN_2026_11_23)
+
+    class SlowProvider(EodhdProvider):
+        def get_intraday_snapshot(self, ticker):
+            set_backtest_clock(PRE_CLOSE.replace(hour=16, minute=0))
+            return super().get_intraday_snapshot(ticker)
+
+    sent = run(PRE_CLOSE, provider=SlowProvider(eod["split"], "2026-11-23"))
+
+    assert len(get_open_positions()) == len(OPEN_2026_11_23)
+    assert get_all_trades().empty and get_parked() == {}
+    assert get_cash() == pytest.approx(500.0)
+    assert not sent["tx"]
+
+
+def test_session_closes_while_fetching_parking_quote(eod, run):
+    set_cash(500.0)
+    _open(OPEN_2026_11_23)
+
+    class SlowParkingProvider(EodhdProvider):
+        def get_intraday_snapshot(self, ticker):
+            if ticker == XIU:
+                set_backtest_clock(PRE_CLOSE.replace(hour=16, minute=0))
+            return super().get_intraday_snapshot(ticker)
+
+    run(PRE_CLOSE, provider=SlowParkingProvider(eod["split"], "2026-11-23"))
+
+    assert len(get_all_trades()) == 1
+    assert get_parked() == {}
+
+
+def test_daily_replay_fills_close_signal_at_next_open(eod):
+    from analysis.monitor_eodhd_exit_replay import replay
+
+    ticker, entry, price, stop = "PSK.TO", "2026-11-11", 35.62, 33.89
+    bars = _window(eod["split"][ticker], entry, "2026-11-24")
+    position = Position(ticker, date.fromisoformat(entry), price, 28.0, stop)
+
+    decision_day, price_day, fill, reason = replay(position, bars, ExitParams())
+
+    assert decision_day == pd.Timestamp("2026-11-23")
+    assert price_day == pd.Timestamp("2026-11-24")
+    assert fill == pytest.approx(bars.loc[price_day, "Open"])
+    assert reason.startswith("STOP_HIT")

@@ -482,6 +482,8 @@ def execute_virtual_sells(
         sell_rows: List[Dict],
         dry_run: bool = False,
         label: str = "TSX",
+        *,
+        require_open_session: bool = False,
 ) -> Dict[str, float]:
     """
     For each SELL signal:
@@ -554,6 +556,9 @@ def execute_virtual_sells(
     sell_date = market_now(TSX_TZ).date().isoformat()
     actually_sold: List[Dict] = []
     for rec in sold_records:
+        if require_open_session and not is_market_open():
+            print(f"  {Fore.YELLOW}Market closed before remaining sells could execute.{Style.RESET_ALL}")
+            break
         ticker = rec[SIGNAL_COL_TICKER]
         # Position removal, trade record, and cash credit happen in ONE
         # transaction — a crash mid-sell can no longer lose the proceeds.
@@ -828,6 +833,8 @@ def park_idle_cash(rows: List[Dict], dry_run: bool) -> int:
         float(sh) * float(marks.get(t) or px) for t, sh, px in zip(held["ticker"], held["shares"], held["entry_price"])
     )
     equity = get_cash() + parked_shares() * snap.close + positions_value
+    if not is_market_open():
+        return 0
     n = park_excess(snap.close, market_today().date().isoformat(), equity, dry_run=dry_run)
     if n:
         print(f"  {Fore.CYAN}{'[DRY RUN] Would park' if dry_run else 'Parked'} idle cash: {n} "
@@ -1021,6 +1028,11 @@ def main() -> None:
     out_df.to_csv(log_path, index=False)
     print(f"Log saved → {log_path.resolve()}")
 
+    if execute_sells and not is_market_open():
+        execute_sells = False
+        log(service, run_id, "sells_suppressed_market_closed")
+        print(f"  {Fore.YELLOW}Market closed during quote collection. Sells suppressed.{Style.RESET_ALL}")
+
     # ── Execute sells if requested ────────────────────────────────────────────
     if execute_sells:
         sell_rows = [
@@ -1035,6 +1047,7 @@ def main() -> None:
             funds_state = execute_virtual_sells(
                 sell_rows=sell_rows,
                 dry_run=dry_run,
+                require_open_session=True,
             )
             funds_before = funds_state.get("funds_before", funds_before)
             funds_gained = funds_state.get("funds_gained", 0.0)

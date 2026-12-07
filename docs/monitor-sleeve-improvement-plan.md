@@ -1,0 +1,93 @@
+# Core Monitor sleeve improvement plan
+
+## Diagnosis
+
+The strongest evidence points to weak trade selection and payoff. The effect of buying at 9:45 a.m. or evaluating sells at 3:50 p.m. Eastern remains unmeasured.
+
+- The dashboard screenshot showed $9,615.69 of equity on $9,999.99 of starting capital, a loss of $384.30, with $180.61 of unrealized stock gains. That leaves a negative $564.91 contribution outside open-stock P&L. The current paper ledger is needed to split that residual among closed stock trades, parked XIU, and valuation differences.
+- The local paper ledger had transactions through October 26, 2026, before the positions shown in the screenshot. Its 45 closed trades netted −$208.67. The 22 stop exits lost $831.17, the six time stops lost $123.14, 13 giveback exits made $664.53, and four manual exits made $81.11. EMA21 pullbacks accounted for 36 exits and lost $320.04. Base breakouts made $82.75 across eight exits, a small sample.
+- In the historical study, including open positions, the stock trades averaged −0.41% versus XIU over matched holding periods after modeled costs. The older paper sample averaged −0.71%. Both confidence intervals crossed zero. In the portfolio simulation, the strategy with cash parked in XIU returned +76.5% versus +104.6% for XIU buy-and-hold, with similar maximum drawdowns during that window. The period has been studied repeatedly and should be treated as development data. [Matched-trade results](../reports/idle_cash/01_trade_vs_xiu/summary.md) · [Portfolio results](../reports/idle_cash/FINAL_REPORT.md)
+
+## Proposed work
+
+### 1. Reconcile the paper account and fix execution bugs
+
+Use a read-only copy of the current ledger to reconcile starting capital, realized and unrealized stock P&L, realized and unrealized XIU P&L, cash flows, and equity. Record the price and timestamp behind every holding mark. Use the latest valid daily close for off-hours XIU valuation. Keep unpriced holdings visible and clearly mark equity as incomplete or identify the fallback mark used.
+
+Preserve quote timestamps and enforce a documented freshness limit before recording virtual fills. Recheck the exchange session at execution, including immediately before parking cash. Consume portfolio and sector slots only after a candidate passes quote, stop, sizing, and buying-power checks. These fixes address incorrect fills and skipped candidates. Measure their effect independently of strategy changes. [Dashboard valuation](../dashboard_positions.py) · [Buy candidate allocation](../virtual_buy.py) · [Monitor execution](../position_monitor.py)
+
+### 2. Rebuild the baseline with EODHD daily data
+
+Replay the current end-of-day screener and entry queue, eight-position limit, sector cap, position sizing, planned stops, giveback and time stops, and idle-cash parking. Record both checked-in rules and proposed bug fixes explicitly so their impact can be attributed. Use the exchange calendar and the listings eligible on each date, including delisted names where reliable data exists. Flag stale or unresolved marks and quantify their impact rather than assuming a flat exit.
+
+Use next-session open fills as the daily approximation for morning buys. A sell decision based on the completed daily close can first fill at the next executable price, modeled as the following open on daily data. Use consistent split handling for historical signals, stored stops, shares, and fills. Credit cash dividends consistently in portfolio total return and run a price-only reconciliation for the existing paper ledger. Include open positions at period boundaries and run realistic and adverse cost scenarios. [Existing backtest runner](../backtest_runner.py) · [Price-basis replay tests](../tests/test_monitor_eodhd.py)
+
+### 3. Test candidate selection before tuning the clock
+
+Run two independent comparisons against the baseline with sizing and exits held fixed.
+
+1. Replace screener-days priority with a predefined ranking based on relative strength versus XIU and a minimum liquidity requirement. The current queue favors time on the screener, which can consume scarce slots without measuring whether the candidate has stronger relative performance.
+2. Exclude EMA21 pullbacks in a separate variant. Report what happens to trade count, exposure, and spare cash as well as returns. The older losses justify testing the setup, while the small breakout sample limits conclusions about a replacement.
+
+Track shortfall versus the planned trigger and remaining reward relative to risk at the actual fill. The existing 2R estimate can be a projection that ignores nearer resistance, and the Core monitor does not use it as a profit target. Treat any fill-time reward filter as a separate hypothesis. Prior fixed gap caps reduced returns in the historical comparison, so leave the cap disabled in the baseline. [Setup and intent generation](../auto_pipeline.py)
+
+### 4. Test exit rules on identical entries
+
+Compare the current near-close stop and percentage giveback against two separate variants. First, test an intraday stop whose level is known before the triggering bar. Second, test a giveback based on multiples of initial risk, where 1R is the distance from the actual entry fill to the initial stop. This puts profit protection on the same basis as position sizing.
+
+Measure stop overshoot, maximum favorable and adverse excursion, and how much of each trade's peak gain the exit captures. Check how often an intraday exit would have preceded a recovery above the stop. Stop fills must account for gaps and modeled slippage. Giveback exits were the largest positive bucket in the older ledger, so measure whether a proposed replacement improves the full distribution rather than just the worst trades. Rerun any promising variant with portfolio constraints because earlier exits change cash and slot availability. [Current exit logic](../position_monitor.py)
+
+### 5. Test scheduled execution with EODHD intraday data
+
+The locally verified Canadian daily parquet contains 20.8 million rows spanning January 2008 to November 2026, with OHLCV, splits, dividends, and data-quality flags. The existing EODHD Monitor replay supplies the full day's bar in place of the 3:50 p.m. snapshot. It supports rule validation and daily comparisons. [Existing replay provider](../tests/test_monitor_eodhd.py)
+
+EODHD documents five-minute history from October 2020 for non-US exchanges, with one-minute coverage varying by ticker and exchange. Pilot XIU and a representative set of Core holdings before downloading the full universe. Check entitlement, missing bars, bar timestamp conventions, Eastern-time conversion, and regular-session coverage. Intraday bars are raw, so use corporate-action data to keep fills, stops, and position records on a consistent basis. [EODHD intraday documentation](https://eodhd.com/financial-apis/intraday-historical-data-api)
+
+Compare the open, 9:45 a.m., and one later morning entry with the same signal list and exit rule. Then fix entries and compare the 3:50 p.m. exit evaluation with the predefined alternative. Use completed bars at decision time and the next available bar as a fill proxy, with explicit costs. For intraday stop bars with ambiguous event ordering, use a conservative convention and report sensitivity.
+
+## Proposed tests
+
+| Test | Expected result |
+|---|---|
+| Ledger and dashboard reconciliation | Cash, stock marks, and XIU marks reconcile to equity. A missing mark stays visible and has a labeled treatment. Off-hours XIU uses the latest valid daily mark or a flagged fallback. |
+| Stale and unavailable quotes | A prior-session quote or an old quote from the current session cannot fill a buy, sell, or parking trade. Missing quotes are logged with a reason. |
+| Run crosses the session close | A Monitor run starting during the session cannot record sells or park cash after the session closes. Cover an exchange early close and Eastern-time conversion. |
+| Invalid top-ranked candidate | With one slot available, a high-ranked candidate with no fresh quote, an invalid stop, or zero affordable shares leaves the slot available for the next valid candidate. Sector and buying-power limits still apply. |
+| Decision and fill chronology | A close-based daily decision cannot fill at that same close. An intraday decision cannot see an unfinished bar or fill before the decision. Cover a missing next bar and a gap through a stop. |
+| Splits, dividends, and missing data | Splits preserve position economics and stop comparability. Later distributions cannot change an earlier signal. Dividends reconcile to portfolio total return. Delisted or stale names follow the documented valuation treatment. |
+| Portfolio and benchmark parity | Current rules and variants use the same initial capital, data window, cost assumptions, and eligibility rules. Fold-end marks and trade P&L reconcile to equity. XIU is measured both over matched holding periods and as a standalone total-return portfolio. |
+| Untouched-period evaluation | Freeze variants and acceptance criteria before evaluation. Report results by time block and show the impact of costs, exposure, drawdown, concentration in a few trades, and missing intraday data. |
+
+## Deliverables and decision criteria
+
+Deliver the baseline first, with an equity series, trade and skipped-intent logs, attribution by setup and exit reason, and a reconciliation to the paper ledger where dates overlap. Report per-trade excess return versus XIU and portfolio-level results versus both the current sleeve and XIU buy-and-hold. Include costs, turnover, exposure, drawdown, and how much of the result depends on the largest winners.
+
+Advance a variant only if it improves net results on an untouched period, the gains are spread across multiple periods and trades, and the drawdown fits a limit defined before testing. Confirm promising results in forward paper trading. Use the existing daily data for the baseline and selection studies while checking intraday coverage on the pilot sample.
+
+## Validation on the dedicated branch
+
+The branch fixes two execution paths. The Core Monitor rechecks market hours after quote collection, before each sell, and after fetching the parking quote. The Core buy service reserves slots and sector capacity only when a candidate produces a valid buy record. Existing shared sell callers use their original execution behavior.
+
+### EODHD daily exit replay
+
+Run from the repository root with the local paper ledger and Canadian EODHD parquet available.
+
+```bash
+.venv/bin/python -m analysis.monitor_eodhd_exit_replay
+```
+
+The replay used recorded paper entries from June 29 onward, with the local ledger ending on October 26 and marks available through November 30, 2026. It included **32 of 33** entries. SES.TO was excluded because its usable data ended before the replay cutoff. The replay kept entry fills and share counts fixed, modeled 10 basis points per stock side and 2 per XIU side, and included dividends. Close-based sell signals filled at the next open. The resting stop could first trigger the session after entry because the paper entry was intraday and a daily low cannot establish whether a breach happened before the buy. For a resting-stop exit, the same-day XIU close was used as the benchmark proxy.
+
+| Exit policy | Mean net trade return | Mean excess vs matched XIU | Aggregate net stock P&L |
+|---|---:|---:|---:|
+| Current close-based rules, next-open fill | −0.390% | −0.901% | −$1.55 |
+| Resting stop, gap-aware daily fill | −0.274% | −0.849% | +$27.74 |
+| Giveback arms at 1R and exits on a 0.5R retracement | −0.674% | −1.102% | −$82.23 |
+
+The resting-stop variant improved aggregate modeled stock P&L by $29.28 on these entries. Its mean excess return remained negative. Under adverse costs of 20 bps per stock side and 4 per XIU side, all three lost money in aggregate. The resting stop lost $22.63 versus $51.88 for the close-based baseline and $132.48 for the R-based giveback. The tested R-based giveback performed worse. Neither test supports changing the live exit policy. This is a fixed-entry diagnostic over a short, previously inspected sample. It does not recycle released capital, regenerate candidates, or test portfolio exposure. The EMA21 group contained 27 entries and the base group only four. These counts reinforce the need for a separate selection study. [Replay implementation](../analysis/monitor_eodhd_exit_replay.py)
+
+### Execution and data test status
+
+Regression tests cover a bad top-ranked entry leaving room for a valid candidate, a Monitor run crossing the close during quote collection, a parking quote arriving after close, and a daily sell signal filling at the following EODHD open.
+
+The EODHD five-minute pilot requested November 23, 2026 bars for XIU.TO, PSK.TO, and RY.TO. All three requests returned HTTP 403 with the configured credentials. Timing tests need an authorized source of intraday bars. The current-ledger reconciliation, timestamp-based quote freshness, early-close calendar, dashboard marks, full portfolio replay, ranking comparisons, and untouched-period evaluation remain pending.

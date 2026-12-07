@@ -249,28 +249,6 @@ def run_virtual_buy(
             sec = get_sector(t)
             sector_counts[sec] = sector_counts.get(sec, 0) + 1
 
-    filtered_actionable: list[dict] = []
-    for idx, item in enumerate(actionable):
-        if len(filtered_actionable) >= remaining_slots:
-            skipped_count += _skip_unprocessed(
-                [rest["intent_id"] for rest in actionable[idx:]], "no_slot_left", dry_run
-            )
-            break
-        if MAX_POSITIONS_PER_SECTOR is not None:
-            sec = get_sector(item["ticker"])
-            if sector_counts.get(sec, 0) >= MAX_POSITIONS_PER_SECTOR:
-                if not dry_run:
-                    mark_intent_skipped(item["intent_id"], f"sector_cap_{sec}")
-                skipped_count += 1
-                continue
-            sector_counts[sec] = sector_counts.get(sec, 0) + 1
-        filtered_actionable.append(item)
-    actionable = filtered_actionable
-
-    if not actionable:
-        print(f"{Fore.YELLOW}No actionable pending intents after the sector cap — nothing to buy.{Style.RESET_ALL}")
-        return
-
     # Divide cash by REMAINING slots, not MAX_POSITIONS: dividing by the total
     # made each fill take 1/8 of a shrinking cash pile, so ~(7/8)^8 ≈ 34% of
     # capital could never be deployed even at a full book (walk-forward
@@ -286,10 +264,21 @@ def run_virtual_buy(
     today = market_today().date()
     buy_records: list[dict] = []
 
-    for item in actionable:
+    for idx, item in enumerate(actionable):
+        if len(buy_records) >= remaining_slots:
+            skipped_count += _skip_unprocessed(
+                [rest["intent_id"] for rest in actionable[idx:]], "no_slot_left", dry_run
+            )
+            break
         ticker   = item["ticker"]
         intent_id = item["intent_id"]
         row      = item["row"]
+        sector = get_sector(ticker) if MAX_POSITIONS_PER_SECTOR is not None else None
+        if sector is not None and sector_counts.get(sector, 0) >= MAX_POSITIONS_PER_SECTOR:
+            if not dry_run:
+                mark_intent_skipped(intent_id, f"sector_cap_{sector}")
+            skipped_count += 1
+            continue
         print(f"  {Fore.CYAN}{ticker:<14}{Style.RESET_ALL}", end=" ", flush=True)
 
         price = fetch_latest_price(ticker)
@@ -375,6 +364,9 @@ def run_virtual_buy(
                 mark_intent_skipped(intent_id, "allocation_too_small")
             skipped_count += 1
             continue
+
+        if sector is not None:
+            sector_counts[sector] = sector_counts.get(sector, 0) + 1
 
         cost = shares * price
         print(

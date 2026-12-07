@@ -283,3 +283,26 @@ def test_market_closed_leaves_queue_for_the_real_run(runner, module, cap):
     _run(runner, module)
 
     assert _all_intents() == {"AAA.TO": ("PENDING", None)}
+
+
+@pytest.mark.parametrize(("price", "stop", "reason"), [
+    (None, 40.0, "no_price_data"),
+    (42.50, 43.0, "invalid_stop_data"),
+    (40.0, 40.0, "price_below_stop"),
+    (2000.0, 40.0, "allocation_too_small"),
+])
+def test_core_invalid_candidate_leaves_slot_and_sector_available(monkeypatch, price, stop, reason):
+    set_cash(100_000.0)
+    _fill_book(MAX_POSITIONS - 1)
+    monkeypatch.setattr("virtual_buy.MAX_POSITIONS_PER_SECTOR", 1)
+    monkeypatch.setattr("virtual_buy.get_sector", lambda ticker: ticker if ticker.startswith("HELD") else "Tech")
+    save_intents([_intent("AAA.TO", 1, stop_price=stop), _intent("BBB.TO", 2), _intent("CCC.TO", 3)])
+
+    with patch("virtual_buy.fetch_latest_price", side_effect=[price, 42.50]):
+        run_virtual_buy(top_n=None, dry_run=False)
+
+    assert _all_intents() == {
+        "AAA.TO": ("SKIPPED", reason),
+        "BBB.TO": ("EXECUTED", None),
+        "CCC.TO": ("SKIPPED", "no_slot_left"),
+    }
