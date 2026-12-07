@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import sys
 import uuid
+from datetime import timedelta
 from typing import Optional
 
 import pandas as pd
@@ -36,7 +37,7 @@ from colorama import Fore, Style, init
 from concurrent_utils import acquire_lock
 from config import (GAP_FILTER_PCT, IDLE_CASH_PARK_TICKER, MAX_POSITIONS, MAX_POSITIONS_PER_SECTOR,
                     RISK_PER_TRADE_PCT)
-from market_data import DEFAULT_PROVIDER
+from market_data import DEFAULT_PROVIDER, SessionQuote, is_fresh_execution_price
 from db import (
     get_cash,
     get_open_positions_df,
@@ -63,6 +64,8 @@ from time_utils import is_market_open, market_today, previous_trading_day
 
 init(autoreset=True)
 
+MAX_BUY_QUOTE_AGE = timedelta(minutes=5)
+
 
 def _parse_signal_date(row: pd.Series):
     """Return the intent's signal_date as a date, or None if missing/unparseable."""
@@ -77,7 +80,7 @@ def _parse_signal_date(row: pd.Series):
 # PRICE FETCH  — latest available price (~15-min delayed quote from Yahoo)
 # ─────────────────────────────────────────────────────────────────────────────
 
-def fetch_latest_price(ticker: str) -> Optional[float]:
+def fetch_latest_price(ticker: str) -> Optional[SessionQuote]:
     """
     Fetch the latest available market price for a ticker via Yahoo Finance:
     the last 1-minute bar's Close from today's session.
@@ -85,13 +88,13 @@ def fetch_latest_price(ticker: str) -> Optional[float]:
     This intentionally does NOT use daily bars so the price reflects the
     current session, not yesterday's close.
 
-    Delegates to market_data.DEFAULT_PROVIDER.get_session_quote(), which
+    Delegates to market_data.DEFAULT_PROVIDER.get_timestamped_session_quote(), which
     only returns a price from TODAY's session: before a ticker's first trade
     of the day the plain quote is yesterday's close, and buying on it filled
     at a price that never traded. None (skipped as no_price_data) if the
     ticker hasn't traded yet.
     """
-    return DEFAULT_PROVIDER.get_session_quote(ticker)
+    return DEFAULT_PROVIDER.get_timestamped_session_quote(ticker)
 
 
 def _skip_unprocessed(intent_ids: list[int], reason: str, dry_run: bool) -> int:
@@ -158,6 +161,7 @@ def run_virtual_buy(
     run_seen: set[str] = set()
     actionable: list[dict] = []
 
+    expected_signal_date = previous_trading_day(market_today().date())
     for _, row in intents_df.iterrows():
         ticker = str(row[SIGNAL_COL_TICKER]).strip().upper()
         intent_id = int(row["id"])
@@ -173,7 +177,7 @@ def run_virtual_buy(
         # the backtest, and the Persistent=false philosophy — a missed slot is
         # skipped, never executed late on a stale setup).
         signal_date = _parse_signal_date(row)
-        if signal_date is not None and signal_date < previous_trading_day(market_today().date()):
+        if signal_date != expected_signal_date:
             if not dry_run:
                 mark_intent_skipped(intent_id, "stale_intent")
             skipped_count += 1
@@ -207,7 +211,10 @@ def run_virtual_buy(
     # out (and not sold), so buys are limited to cash.
     cash = get_cash()
     held = parked_shares()
-    park_price = fetch_latest_price(IDLE_CASH_PARK_TICKER) if held else None
+    park_quote = fetch_latest_price(IDLE_CASH_PARK_TICKER) if held else None
+    park_price = None
+    if park_quote is not None and is_fresh_execution_price(park_quote.price, park_quote.completed_at, MAX_BUY_QUOTE_AGE):
+        park_price = park_quote.price
     parked_value = held * park_price if park_price else 0.0
     total_funds = cash + parked_value
     if total_funds <= 0:
@@ -281,11 +288,18 @@ def run_virtual_buy(
             continue
         print(f"  {Fore.CYAN}{ticker:<14}{Style.RESET_ALL}", end=" ", flush=True)
 
-        price = fetch_latest_price(ticker)
-        if price is None or price <= 0:
+        quote = fetch_latest_price(ticker)
+        if quote is None:
             print(f"{Fore.RED}no price data — skipped{Style.RESET_ALL}")
             if not dry_run:
                 mark_intent_skipped(intent_id, "no_price_data")
+            skipped_count += 1
+            continue
+        price = quote.price
+        if not is_fresh_execution_price(price, quote.completed_at, MAX_BUY_QUOTE_AGE):
+            if not dry_run:
+                mark_intent_skipped(intent_id, "stale_or_invalid_quote")
+            print(f"{Fore.YELLOW}stale or invalid execution quote — skipped{Style.RESET_ALL}")
             skipped_count += 1
             continue
 
@@ -383,6 +397,7 @@ def run_virtual_buy(
             POSITION_COL_ENTRY_PRICE: price,
             POSITION_COL_SHARES: shares,
             "stop_price": stop_price,
+            "quote_completed_at": quote.completed_at,
         })
 
     # ── 4. Write to database ─────────────────────────────────────────────────
@@ -392,10 +407,30 @@ def run_virtual_buy(
         log(service, run_id, "completed", bought=0, skipped=skipped_count)
         return
 
+    fresh_records = []
+    for rec in buy_records:
+        if is_fresh_execution_price(rec[POSITION_COL_ENTRY_PRICE], rec["quote_completed_at"], MAX_BUY_QUOTE_AGE):
+            fresh_records.append(rec)
+        else:
+            skipped_count += _skip_unprocessed([rec["intent_id"]], "stale_or_invalid_quote", dry_run)
+    buy_records = fresh_records
+    if not buy_records:
+        log(service, run_id, "completed", bought=0, skipped=skipped_count)
+        return
+
     # Sell parked shares first, so cash covers today's buys (one netted sale).
     needed = sum(r[POSITION_COL_SHARES] * r[POSITION_COL_ENTRY_PRICE] for r in buy_records)
     held_df = get_open_positions_df()
     open_cost = float((held_df["entry_price"] * held_df["shares"]).sum())
+    if park_price is not None and not is_fresh_execution_price(
+        park_price, park_quote.completed_at, MAX_BUY_QUOTE_AGE
+    ):
+        park_price = None
+    if not dry_run and not is_market_open():
+        skipped_count += _skip_unprocessed([rec["intent_id"] for rec in buy_records], "market_closed", dry_run)
+        log(service, run_id, "completed", bought=0, skipped=skipped_count)
+        return
+
     unparked = raise_cash(needed, park_price, today.isoformat(), total_funds + open_cost, dry_run=dry_run)
     if unparked:
         print(f"{Fore.CYAN}{'[DRY RUN] Would sell' if dry_run else 'Sold'} {unparked} parked "
@@ -404,7 +439,19 @@ def run_virtual_buy(
     if dry_run:
         print(f"{Fore.CYAN}[DRY RUN] Would insert {len(buy_records)} position(s) into database{Style.RESET_ALL}")
     else:
+        written = []
         for rec in buy_records:
+            price = rec[POSITION_COL_ENTRY_PRICE]
+            cost = rec[POSITION_COL_SHARES] * price
+            if get_cash() + 0.005 < cost:
+                skipped_count += _skip_unprocessed([rec["intent_id"]], "no_funds", dry_run)
+                continue
+            if not is_market_open():
+                skipped_count += _skip_unprocessed([rec["intent_id"]], "market_closed", dry_run)
+                continue
+            if not is_fresh_execution_price(price, rec["quote_completed_at"], MAX_BUY_QUOTE_AGE):
+                skipped_count += _skip_unprocessed([rec["intent_id"]], "stale_or_invalid_quote", dry_run)
+                continue
             insert_position(
                 rec[SIGNAL_COL_TICKER],
                 rec[POSITION_COL_ENTRY_DATE].isoformat(),
@@ -415,6 +462,11 @@ def run_virtual_buy(
                 cash_delta=-(rec[POSITION_COL_SHARES] * rec[POSITION_COL_ENTRY_PRICE]),
             )
             mark_intent_executed(rec["intent_id"], rec[POSITION_COL_ENTRY_PRICE], rec[POSITION_COL_SHARES])
+            written.append(rec)
+        buy_records = written
+        if not buy_records:
+            log(service, run_id, "completed", bought=0, skipped=skipped_count, unparked=unparked)
+            return
         print(f"{Fore.GREEN}✓ Inserted {len(buy_records)} position(s) into database{Style.RESET_ALL}")
 
     # ── 5. Update cash & print summary ──────────────────────────────────────

@@ -51,9 +51,11 @@ get_sector() below.
 from __future__ import annotations
 
 import json
+import math
 import time
 import warnings
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -62,7 +64,7 @@ import yfinance as yf
 from colorama import Fore, Style
 
 from config import CACHE_PATH
-from time_utils import TSX_TZ, market_today
+from time_utils import TSX_TZ, market_now, market_today
 
 warnings.filterwarnings("ignore")
 
@@ -74,6 +76,24 @@ class TodayBar:
     close: float  # latest traded price (last 5-min close)
     high: float  # session high so far
     source: str  # e.g. "5m-intraday"
+    completed_at: Optional[pd.Timestamp] = None
+
+
+@dataclass
+class SessionQuote:
+    price: float
+    completed_at: Optional[pd.Timestamp]
+
+
+def is_fresh_execution_price(price: float, completed_at: Optional[pd.Timestamp], max_age: timedelta) -> bool:
+    """Validate the price and age of a completed intraday bar at execution."""
+    now = market_now()
+    return (
+        math.isfinite(price) and price > 0 and completed_at is not None
+        and pd.notna(completed_at) and completed_at.tzinfo is not None
+        and completed_at.astimezone(TSX_TZ).date() == now.date()
+        and 0 <= (now - completed_at).total_seconds() <= max_age.total_seconds()
+    )
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -214,12 +234,20 @@ class MarketDataProvider:
         the ticker hasn't traded today / on failure / unavailable."""
         raise NotImplementedError
 
+    def get_execution_snapshot(self, ticker: str) -> Optional[TodayBar]:
+        """Return a snapshot using completed bars when the provider supports it."""
+        return None
+
+    def get_timestamped_session_quote(self, ticker: str) -> Optional[SessionQuote]:
+        """Return a completed one-minute bar's price and timestamp, when available."""
+        return None
+
     def get_sector(self, ticker: str) -> str:
         """Return the GICS sector for ticker, or UNKNOWN_SECTOR."""
         raise NotImplementedError
 
 
-def _today_bar_from_5m(df: pd.DataFrame) -> Optional[TodayBar]:
+def _today_bar_from_5m(df: pd.DataFrame, *, completed_only: bool = False) -> Optional[TodayBar]:
     """Today's session low/close/high from one ticker's 5-min bars, or None
     when none of them are from today."""
     df = df.dropna(subset=["High", "Low", "Close"])
@@ -231,14 +259,21 @@ def _today_bar_from_5m(df: pd.DataFrame) -> Optional[TodayBar]:
     if idx.tz is not None:
         idx = idx.tz_convert(TSX_TZ)
     df = df[idx.date == market_today().date()]
+    if completed_only:
+        if df.index.tz is None:
+            return None
+        df = df[df.index + pd.Timedelta(minutes=5) <= market_now()]
     if df.empty:
         return None
 
+    last = df.index[-1]
+    completed_at = last + pd.Timedelta(minutes=5) if last.tzinfo is not None else None
     return TodayBar(
         low=float(df["Low"].min()),
         close=float(df["Close"].iloc[-1]),
         high=float(df["High"].max()),
         source="5m-intraday",
+        completed_at=completed_at,
     )
 
 
@@ -366,6 +401,13 @@ class LiveDataProvider(MarketDataProvider):
         thin name that hasn't traded by 09:45 is skipped, not bought at
         yesterday's price.
         """
+        quote = self._get_session_quote(ticker, completed_only=False)
+        return quote.price if quote is not None else None
+
+    def get_timestamped_session_quote(self, ticker: str) -> Optional[SessionQuote]:
+        return self._get_session_quote(ticker, completed_only=True)
+
+    def _get_session_quote(self, ticker: str, completed_only: bool) -> Optional[SessionQuote]:
         try:
             df = yf.download(
                 tickers=ticker,
@@ -383,9 +425,15 @@ class LiveDataProvider(MarketDataProvider):
             if idx.tz is not None:
                 idx = idx.tz_convert(TSX_TZ)
             close = close[idx.date == market_today().date()]
+            if completed_only:
+                if close.index.tz is None:
+                    return None
+                close = close[close.index + pd.Timedelta(minutes=1) <= market_now()]
             if close.empty or not float(close.iloc[-1]) > 0:
                 return None
-            return float(close.iloc[-1])
+            last = close.index[-1]
+            completed_at = last + pd.Timedelta(minutes=1) if last.tzinfo is not None else None
+            return SessionQuote(float(close.iloc[-1]), completed_at)
         except Exception as e:
             print(f"  {Fore.RED}{ticker}: session quote error — {e}{Style.RESET_ALL}")
             return None
@@ -402,6 +450,12 @@ class LiveDataProvider(MarketDataProvider):
 
         Returns None on any failure; caller falls back to completed daily bar.
         """
+        return self._get_intraday_snapshot(ticker, completed_only=False)
+
+    def get_execution_snapshot(self, ticker: str) -> Optional[TodayBar]:
+        return self._get_intraday_snapshot(ticker, completed_only=True)
+
+    def _get_intraday_snapshot(self, ticker: str, completed_only: bool) -> Optional[TodayBar]:
         try:
             df = yf.download(
                 tickers=ticker,
@@ -416,7 +470,7 @@ class LiveDataProvider(MarketDataProvider):
             if isinstance(df.columns, pd.MultiIndex):
                 df.columns = df.columns.get_level_values(0)
 
-            return _today_bar_from_5m(df)
+            return _today_bar_from_5m(df, completed_only=completed_only)
 
         except Exception as e:
             print(f"    {Fore.YELLOW}Intraday snapshot failed for {ticker}: {e}{Style.RESET_ALL}")

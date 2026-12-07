@@ -91,3 +91,11 @@ The resting-stop variant improved aggregate modeled stock P&L by $29.28 on these
 Regression tests cover a bad top-ranked entry leaving room for a valid candidate, a Monitor run crossing the close during quote collection, a parking quote arriving after close, and a daily sell signal filling at the following EODHD open.
 
 The EODHD five-minute pilot requested November 23, 2026 bars for XIU.TO, PSK.TO, and RY.TO. All three requests returned HTTP 403 with the configured credentials. Timing tests need an authorized source of intraday bars. The current-ledger reconciliation, timestamp-based quote freshness, early-close calendar, dashboard marks, full portfolio replay, ranking comparisons, and untouched-period evaluation remain pending.
+
+### Core signal and execution freshness
+
+The Core pipeline requires the latest daily bar to match the most recent completed TSX session and writes that session into each intent. The buy runner accepts intents from the preceding TSX session.
+
+Core virtual fills require a completed, timestamped intraday bar. The maximum age from bar completion is five minutes for entries and their XIU funding trades, and ten minutes for Monitor sells and XIU parking. The buy runner rechecks the session before writing orders. Daily fallback prices can still produce informational sell signals, but cannot fill a virtual sale. A feed whose delay exceeds the age limit will cause trades to be skipped. The age limits were selected for paper execution and have not been calibrated against a live feed sample.
+
+The targeted tests use pinned clocks, offline quote fixtures, and local EODHD daily replay. EODHD daily bars exercise the Monitor with simulated intraday timestamps and do not establish timing performance or live feed latency.

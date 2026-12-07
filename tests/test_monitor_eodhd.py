@@ -372,12 +372,17 @@ class EodhdProvider:
             raise KeyError(ticker)
         return out.copy()
 
+    def get_execution_snapshot(self, ticker):
+        return self.get_intraday_snapshot(ticker)
+
     def get_intraday_snapshot(self, ticker):
+        from time_utils import market_now
+
         df = self.bars.get(ticker)
         if df is None or self.today not in df.index:
             return None
         b = df.loc[self.today]
-        return TodayBar(low=float(b.Low), close=float(b.Close), high=float(b.High), source="eodhd-session")
+        return TodayBar(low=float(b.Low), close=float(b.Close), high=float(b.High), source="eodhd-session", completed_at=market_now())
 
 
 @pytest.fixture
@@ -843,3 +848,24 @@ def test_daily_replay_fills_close_signal_at_next_open(eod):
     assert price_day == pd.Timestamp("2026-11-24")
     assert fill == pytest.approx(bars.loc[price_day, "Open"])
     assert reason.startswith("STOP_HIT")
+
+
+def test_same_session_stale_quotes_cannot_sell_or_park(eod, run, capsys):
+    from dataclasses import replace
+
+    set_cash(500.0)
+    _open(OPEN_2026_11_23)
+
+    class StalledFeed(EodhdProvider):
+        def get_execution_snapshot(self, ticker):
+            snapshot = super().get_execution_snapshot(ticker)
+            if snapshot is None:
+                return None
+            return replace(snapshot, completed_at=PRE_CLOSE.replace(hour=10, minute=0))
+
+    run(PRE_CLOSE, provider=StalledFeed(eod["split"], "2026-11-23"))
+
+    assert len(get_open_positions()) == len(OPEN_2026_11_23)
+    assert get_cash() == pytest.approx(500.0)
+    assert get_all_trades().empty and get_parked() == {}
+    assert "stale or missing execution quote" in capsys.readouterr().out

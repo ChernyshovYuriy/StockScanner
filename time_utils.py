@@ -165,6 +165,16 @@ def last_trading_day_on_or_before(day: "date_cls") -> "date_cls":
     return previous_trading_day(day)
 
 
+def latest_completed_trading_day() -> "date_cls":
+    """Return the most recent TSX session whose regular trading has ended."""
+    now = market_now()
+    day = now.date()
+    close = TSX_EARLY_CLOSES.get(day.isoformat(), _MARKET_CLOSE_MINUTES)
+    if last_trading_day_on_or_before(day) == day and now.hour * 60 + now.minute >= close:
+        return day
+    return previous_trading_day(day)
+
+
 def date_to_iso_basic(date: datetime) -> str:
     return date.strftime(ISO_DATE_BASIC)
 

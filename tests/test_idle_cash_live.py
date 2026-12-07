@@ -13,6 +13,8 @@ from unittest.mock import patch
 import pytest
 
 import db as db_module
+from time_utils import market_now
+from market_data import SessionQuote
 from db import (get_cash, get_open_positions, get_parked, get_transactions, init_db, insert_position, park_trade,
                 save_intents, set_cash)
 from idle_cash import funds_estimate, park_excess, parked_shares, raise_cash
@@ -88,13 +90,13 @@ def test_funds_estimate_includes_the_parked_holding():
 # ── virtual_buy ──────────────────────────────────────────────────────────────
 
 def _intent(**kw) -> dict:
-    base = dict(ticker="RY.TO", signal_date="2026-05-14", alert_state="CONFIRMED", priority=1, pattern="VCP",
+    base = dict(ticker="RY.TO", signal_date="2026-05-13", alert_state="CONFIRMED", priority=1, pattern="VCP",
                 entry_price_planned=42.50, stop_price=40.00, target_price=47.50, rr=2.0)
     return {**base, **kw}
 
 
 def _quotes(prices: dict):
-    return patch("virtual_buy.fetch_latest_price", side_effect=lambda t: prices.get(t))
+    return patch("virtual_buy.fetch_latest_price", side_effect=lambda t: SessionQuote(prices[t], market_now()) if t in prices else None)
 
 
 def test_virtual_buy_sizes_from_cash_plus_parked_and_sells_parked_to_fund():
@@ -139,9 +141,9 @@ def test_monitor_parks_cash_above_the_buffer_valuing_positions_live():
     from position_monitor import park_idle_cash
     set_cash(10_000.0)
     insert_position("RY.TO", "2026-05-01", 40.0, 100, cash_delta=-4_000.0)   # cash 6,000
-    snap = SimpleNamespace(close=40.0)
+    snap = SimpleNamespace(close=40.0, completed_at=market_now())
     rows = [{"ticker": "RY.TO", "last_close": 50.0}]                   # equity 6,000 + 5,000 = 11,000
-    with patch("position_monitor.fetch_intraday_snapshot", return_value=snap):
+    with patch("position_monitor.DEFAULT_PROVIDER.get_execution_snapshot", return_value=snap):
         n = park_idle_cash(rows, dry_run=False)
     assert n == int((6_000 - 110) / 40.0)
     assert parked_shares() == n
@@ -150,9 +152,9 @@ def test_monitor_parks_cash_above_the_buffer_valuing_positions_live():
 def test_monitor_parks_nothing_without_a_quote_or_on_dry_run():
     from position_monitor import park_idle_cash
     set_cash(10_000.0)
-    with patch("position_monitor.fetch_intraday_snapshot", return_value=None):
+    with patch("position_monitor.DEFAULT_PROVIDER.get_execution_snapshot", return_value=None):
         assert park_idle_cash([], dry_run=False) == 0
-    with patch("position_monitor.fetch_intraday_snapshot", return_value=SimpleNamespace(close=40.0)):
+    with patch("position_monitor.DEFAULT_PROVIDER.get_execution_snapshot", return_value=SimpleNamespace(close=40.0, completed_at=market_now())):
         assert park_idle_cash([], dry_run=True) > 0
     assert parked_shares() == 0 and get_cash() == 10_000.0
 

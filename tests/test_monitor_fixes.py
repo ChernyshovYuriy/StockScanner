@@ -23,9 +23,10 @@ import pytest
 import db as db_module
 import position_monitor as pm
 from config import MAX_POSITIONS, RISK_PER_TRADE_PCT
+from market_data import SessionQuote
 from db import get_cash, get_open_positions, init_db, insert_position, save_intents, set_cash
 from position_monitor import Position, compute_signals, drop_stale_sell_rows
-from time_utils import TSX_TZ, set_backtest_clock
+from time_utils import TSX_TZ, market_now, set_backtest_clock
 from virtual_buy import run_virtual_buy
 
 TODAY = date(2026, 5, 14)  # a Thursday, not a TSX holiday
@@ -84,7 +85,7 @@ def test_gap_up_fill_is_sized_on_actual_risk():
     # (Cap: 10_000 / 8 slots = 1250 -> 27 shares at 45, not binding.)
     set_cash(10_000.0)
     save_intents([_intent()])
-    with patch("virtual_buy.fetch_latest_price", return_value=45.00):
+    with patch("virtual_buy.fetch_latest_price", return_value=SessionQuote(45.00, market_now())):
         run_virtual_buy(top_n=None, dry_run=False)
 
     pos = get_open_positions()
@@ -98,7 +99,7 @@ def test_gap_up_fill_is_sized_on_actual_risk():
 def test_realized_risk_never_exceeds_budget(fill):
     set_cash(10_000.0)
     save_intents([_intent()])
-    with patch("virtual_buy.fetch_latest_price", return_value=fill):
+    with patch("virtual_buy.fetch_latest_price", return_value=SessionQuote(fill, market_now())):
         run_virtual_buy(top_n=None, dry_run=False)
 
     pos = get_open_positions()
@@ -112,7 +113,7 @@ def test_realized_risk_never_exceeds_budget(fill):
 def test_fill_at_or_below_stop_is_skipped(db, fill):
     set_cash(10_000.0)
     save_intents([_intent()])
-    with patch("virtual_buy.fetch_latest_price", return_value=fill):
+    with patch("virtual_buy.fetch_latest_price", return_value=SessionQuote(fill, market_now())):
         run_virtual_buy(top_n=None, dry_run=False)
 
     assert get_open_positions() == []
@@ -248,7 +249,7 @@ def _run_pre_close(monkeypatch, tmp_path, last_bar_day: str, real_session_check:
     monkeypatch.setattr(pm, "log", lambda *a, **k: None)
     if not real_session_check:
         monkeypatch.setattr(pm, "is_market_open", lambda: True)
-    monkeypatch.setattr(pm, "fetch_intraday_snapshot", lambda t: None)
+    monkeypatch.setattr(pm.DEFAULT_PROVIDER, "get_execution_snapshot", lambda t: None)
     monkeypatch.setattr(pm, "load_or_fetch_data", lambda t, start: df)
     monkeypatch.setattr(pm, "LOGS_PATH", tmp_path)
     monkeypatch.setattr(pm, "_write_position_report", lambda **k: None)
@@ -272,10 +273,10 @@ def test_no_sell_after_christmas_eve_early_close(monkeypatch, tmp_path):
     assert get_cash() == pytest.approx(1_000.0)
 
 
-def test_pre_close_still_sells_on_todays_bar(monkeypatch, tmp_path):
+def test_pre_close_does_not_sell_on_todays_untimestamped_daily_bar(monkeypatch, tmp_path):
     _run_pre_close(monkeypatch, tmp_path, last_bar_day="2026-05-14")
-    assert get_open_positions() == []
-    assert get_cash() == pytest.approx(1_000.0 + 10 * 30.0)
+    assert len(get_open_positions()) == 1
+    assert get_cash() == pytest.approx(1_000.0)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -323,7 +324,7 @@ def test_stale_data_alert_not_sent_on_dry_run(monkeypatch, tmp_path):
     monkeypatch.setattr(pm, "init_db", lambda: None)
     monkeypatch.setattr(pm, "log", lambda *a, **k: None)
     monkeypatch.setattr(pm, "is_market_open", lambda: True)
-    monkeypatch.setattr(pm, "fetch_intraday_snapshot", lambda t: None)
+    monkeypatch.setattr(pm.DEFAULT_PROVIDER, "get_execution_snapshot", lambda t: None)
     monkeypatch.setattr(pm, "load_or_fetch_data", lambda t, start: df)
     monkeypatch.setattr(pm, "LOGS_PATH", tmp_path)
     monkeypatch.setattr(pm, "_write_position_report", lambda **k: None)

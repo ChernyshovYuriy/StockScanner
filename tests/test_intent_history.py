@@ -32,9 +32,10 @@ import pytest
 
 import db as db_module
 from config import MAX_POSITIONS, MOMENTUM_MAX_POSITIONS
+from market_data import SessionQuote
 from db import init_db, insert_position, load_pending_intents, save_intents, set_cash
 from momentum_buy import run_momentum_buy
-from time_utils import TSX_TZ, set_backtest_clock
+from time_utils import TSX_TZ, market_now, set_backtest_clock
 from virtual_buy import run_virtual_buy
 
 
@@ -78,7 +79,7 @@ def market_open():
 def _intent(ticker: str, priority: int = 1, **overrides) -> dict:
     base = {
         "ticker": ticker,
-        "signal_date": "2026-05-14",
+        "signal_date": "2026-05-13",
         "alert_state": "CONFIRMED",
         "priority": priority,
         "pattern": "PB-EMA21",
@@ -117,7 +118,8 @@ def _fill_book(n: int) -> None:
 
 
 def _run(runner, module, top_n=None, dry_run=False, price=42.50):
-    with patch(f"{module}.fetch_latest_price", return_value=price):
+    quote = SessionQuote(price, market_now()) if module == "virtual_buy" and price is not None else price
+    with patch(f"{module}.fetch_latest_price", return_value=quote):
         runner(top_n=top_n, dry_run=dry_run)
 
 
@@ -298,7 +300,8 @@ def test_core_invalid_candidate_leaves_slot_and_sector_available(monkeypatch, pr
     monkeypatch.setattr("virtual_buy.get_sector", lambda ticker: ticker if ticker.startswith("HELD") else "Tech")
     save_intents([_intent("AAA.TO", 1, stop_price=stop), _intent("BBB.TO", 2), _intent("CCC.TO", 3)])
 
-    with patch("virtual_buy.fetch_latest_price", side_effect=[price, 42.50]):
+    with patch("virtual_buy.fetch_latest_price", side_effect=[SessionQuote(price, market_now()) if price is not None else None,
+                                                              SessionQuote(42.50, market_now())]):
         run_virtual_buy(top_n=None, dry_run=False)
 
     assert _all_intents() == {
@@ -306,3 +309,52 @@ def test_core_invalid_candidate_leaves_slot_and_sector_available(monkeypatch, pr
         "BBB.TO": ("EXECUTED", None),
         "CCC.TO": ("SKIPPED", "no_slot_left"),
     }
+
+
+@pytest.mark.parametrize("signal_date", ["bad-date", "2026-05-14", "2026-05-15"])
+def test_core_requires_previous_session_intent(signal_date):
+    set_cash(10_000.0)
+    save_intents([_intent("RY.TO", signal_date=signal_date)])
+    _run(run_virtual_buy, "virtual_buy")
+    assert _all_intents() == {"RY.TO": ("SKIPPED", "stale_intent")}
+
+
+def test_core_accepts_friday_intent_after_monday_holiday():
+    set_backtest_clock(datetime(2026, 8, 4, 9, 45, tzinfo=TSX_TZ))
+    set_cash(10_000.0)
+    save_intents([_intent("RY.TO", signal_date="2026-07-31")])
+    _run(run_virtual_buy, "virtual_buy")
+    assert _all_intents() == {"RY.TO": ("EXECUTED", None)}
+
+
+def test_core_pipeline_queues_only_latest_completed_source_session(monkeypatch, tmp_path):
+    import auto_pipeline
+    import pandas as pd
+
+    # Monday is a TSX holiday. A holiday rerun may use the latest completed
+    # Friday close, but must retain Friday as the intent session.
+    set_backtest_clock(datetime(2026, 8, 3, 16, 30, tzinfo=TSX_TZ))
+
+    def bars(ticker, **kwargs):
+        end = "2026-07-31" if ticker == "FRESH.TO" else "2026-07-30"
+        closes = pd.Series(10.0, index=pd.bdate_range(end=end, periods=80))
+        return pd.DataFrame({"Close": closes, "High": closes + 0.2,
+                             "Low": closes - 0.2, "Volume": 1000})
+
+    monkeypatch.setattr(auto_pipeline.DEFAULT_PROVIDER, "get", bars)
+    monkeypatch.setattr(auto_pipeline, "scan_screener_dir", lambda *args: {"history": []})
+    monkeypatch.setattr(auto_pipeline, "build_ticker_persistence",
+                        lambda *args: [("FRESH.TO", 1), ("LATE.TO", 1)])
+    detected = []
+
+    def detect(ticker, raw, **kwargs):
+        detected.append(ticker)
+        return [{"pattern": "BASE", "state": "CONFIRMED", "pivot": 10.0, "detail": "test breakout"}]
+
+    monkeypatch.setattr(auto_pipeline, "detect_all_patterns", detect)
+    monkeypatch.setattr(auto_pipeline, "_write_report", lambda *args: None)
+    cfg = auto_pipeline.PipelineConfig(base_dir=str(tmp_path), account_size=10_000.0, regime_filter=False)
+    auto_pipeline.run_pipeline(cfg)
+
+    assert detected == ["FRESH.TO"]
+    assert load_pending_intents()[["ticker", "signal_date"]].values.tolist() == [["FRESH.TO", "2026-07-31"]]

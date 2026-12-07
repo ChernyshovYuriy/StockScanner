@@ -23,7 +23,7 @@ import momentum_buy
 import report
 import virtual_buy
 from db import get_cash, get_open_positions_df, init_db, save_intents, set_cash
-from time_utils import TSX_TZ, set_backtest_clock
+from time_utils import TSX_TZ, is_market_open, set_backtest_clock
 
 
 @pytest.fixture(autouse=True)
@@ -149,6 +149,7 @@ def test_no_buy_when_ticker_has_not_traded_today(tmp_path, monkeypatch, name):
 @pytest.mark.parametrize("name", list(RUNS))
 def test_buys_at_todays_price(tmp_path, monkeypatch, name):
     _yf(monkeypatch, pd.concat([_one_min("2026-05-13", [10.0]), _one_min("2026-05-14", [10.2, 10.3])]))
+    set_backtest_clock(datetime(2026, 5, 14, 9, 32, tzinfo=TSX_TZ))
     RUNS[name](tmp_path, monkeypatch)
     pos = get_open_positions_df()
     assert list(pos["ticker"]) == ["AAA"]
@@ -164,3 +165,52 @@ def test_report_uses_plain_quote(monkeypatch):
     out = report._mark_to_market(pd.DataFrame({"ticker": ["AAA"], "entry_price": [10.0], "shares": [5.0]}))
     assert out.iloc[0]["last"] == pytest.approx(12.0)
     assert out.iloc[0]["unrealized_pnl"] == pytest.approx(10.0)
+
+
+def test_execution_quote_uses_last_completed_bar(monkeypatch):
+    set_backtest_clock(datetime(2026, 5, 14, 9, 31, tzinfo=TSX_TZ))
+    _yf(monkeypatch, _one_min("2026-05-14", [10.2, 10.3]))
+    quote = md.LiveDataProvider().get_timestamped_session_quote("RY.TO")
+    assert quote == md.SessionQuote(10.2, pd.Timestamp("2026-05-14 09:31", tz=TSX_TZ))
+
+
+def test_core_holds_stale_same_day_quote(tmp_path, monkeypatch):
+    _yf(monkeypatch, _one_min("2026-05-14", [10.2, 10.3]))
+    db_path = _run_core(tmp_path, monkeypatch)
+    assert get_open_positions_df().empty
+    with duckdb.connect(str(db_path), read_only=True) as conn:
+        assert conn.execute("SELECT intent_status, intent_reason FROM intents").fetchone() == (
+            "SKIPPED", "stale_or_invalid_quote"
+        )
+
+
+def test_core_never_buys_when_market_closes_during_quote_collection(tmp_path, monkeypatch):
+    monkeypatch.setattr(virtual_buy, "is_market_open", is_market_open)
+
+    def download(**kwargs):
+        set_backtest_clock(datetime(2026, 5, 14, 16, 0, tzinfo=TSX_TZ))
+        return _one_min("2026-05-14", [10.2, 10.3]).set_axis(
+            pd.date_range("2026-05-14 15:58", periods=2, freq="min", tz=TSX_TZ)
+        )
+
+    monkeypatch.setattr(md.yf, "download", download)
+    db_path = _run_core(tmp_path, monkeypatch)
+    assert get_open_positions_df().empty
+    assert get_cash() == pytest.approx(10_000.0)
+    with duckdb.connect(str(db_path), read_only=True) as conn:
+        assert conn.execute("SELECT intent_status, intent_reason FROM intents").fetchone() == (
+            "SKIPPED", "market_closed"
+        )
+
+
+def test_monitor_execution_snapshot_ignores_running_bar(monkeypatch):
+    set_backtest_clock(datetime(2026, 5, 14, 15, 52, tzinfo=TSX_TZ))
+    bars = _one_min("2026-05-14", [10.2, 9.0]).set_axis(
+        pd.date_range("2026-05-14 15:45", periods=2, freq="5min", tz=TSX_TZ)
+    )
+    _yf(monkeypatch, bars)
+    provider = md.LiveDataProvider()
+    quote = provider.get_execution_snapshot("RY.TO")
+    assert quote.close == pytest.approx(10.2)
+    assert quote.completed_at == pd.Timestamp("2026-05-14 15:50", tz=TSX_TZ)
+    assert provider.get_intraday_snapshot("RY.TO").close == pytest.approx(9.0)

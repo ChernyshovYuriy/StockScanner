@@ -53,7 +53,7 @@ from config import CACHE_PATH, IDLE_CASH_PARK_TICKER, LOGS_PATH, PositionMonitor
 from db import get_cash, get_open_positions_df, get_parked, init_db, insert_trade
 from idle_cash import park_excess, parked_shares
 from log_utils import log
-from market_data import DEFAULT_PROVIDER, TodayBar
+from market_data import DEFAULT_PROVIDER, TodayBar, is_fresh_execution_price
 from report_html import append_positions_report
 from schema_keys import POSITION_COL_ENTRY_DATE, POSITION_COL_ENTRY_PRICE, POSITION_COL_LAST_CLOSE, \
     POSITION_COL_PNL_DOLLARS, \
@@ -102,6 +102,7 @@ TIME_STOP_MIN_PROFIT_PCT = 0.0  # just require break-even; don't hold dead money
 #   "low"   -> fire if today's low  <= stop  (catches intraday breach)
 #   "close" -> fire if today's close < stop  (more conservative, EOD-only)
 STOP_TRIGGER = "close"
+MAX_MONITOR_QUOTE_AGE = timedelta(minutes=10)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -538,6 +539,7 @@ def execute_virtual_sells(
             POSITION_COL_PNL_DOLLARS: pnl_dollars,
             POSITION_COL_PNL_PCT: pnl_pct,
             POSITION_COL_REASON: reason,
+            "quote_completed_at": row.get("quote_completed_at"),
         })
 
     total_pnl = round(sum(
@@ -559,6 +561,12 @@ def execute_virtual_sells(
         if require_open_session and not is_market_open():
             print(f"  {Fore.YELLOW}Market closed before remaining sells could execute.{Style.RESET_ALL}")
             break
+        if require_open_session and not is_fresh_execution_price(
+            rec["sell_price"], rec["quote_completed_at"], MAX_MONITOR_QUOTE_AGE
+        ):
+            print(f"  {Fore.YELLOW}{rec[SIGNAL_COL_TICKER]}: stale or missing execution quote — sell skipped."
+                  f"{Style.RESET_ALL}")
+            continue
         ticker = rec[SIGNAL_COL_TICKER]
         # Position removal, trade record, and cash credit happen in ONE
         # transaction — a crash mid-sell can no longer lose the proceeds.
@@ -823,7 +831,7 @@ def park_idle_cash(rows: List[Dict], dry_run: bool) -> int:
     shares bought."""
     if IDLE_CASH_PARK_TICKER is None:
         return 0
-    snap = fetch_intraday_snapshot(IDLE_CASH_PARK_TICKER)
+    snap = DEFAULT_PROVIDER.get_execution_snapshot(IDLE_CASH_PARK_TICKER)
     if snap is None:
         print(f"  {Fore.YELLOW}No live {IDLE_CASH_PARK_TICKER} quote — idle cash not parked.{Style.RESET_ALL}")
         return 0
@@ -834,6 +842,9 @@ def park_idle_cash(rows: List[Dict], dry_run: bool) -> int:
     )
     equity = get_cash() + parked_shares() * snap.close + positions_value
     if not is_market_open():
+        return 0
+    if not is_fresh_execution_price(snap.close, snap.completed_at, MAX_MONITOR_QUOTE_AGE):
+        print(f"  {Fore.YELLOW}Stale or invalid {IDLE_CASH_PARK_TICKER} quote — idle cash not parked.{Style.RESET_ALL}")
         return 0
     n = park_excess(snap.close, market_today().date().isoformat(), equity, dry_run=dry_run)
     if n:
@@ -948,6 +959,7 @@ def main() -> None:
     # ── Analyse each position ─────────────────────────────────────────────────
     rows: List[Dict] = []
     stale: List[Dict] = []
+    execution_timestamps: Dict[str, Optional[pd.Timestamp]] = {}
 
     for pos in positions:
         print(f"  {Fore.CYAN}{pos.ticker:<14}{Style.RESET_ALL}", end=" ", flush=True)
@@ -975,11 +987,12 @@ def main() -> None:
         # Fetch live intraday snapshot when market is open
         today_bar: Optional[TodayBar] = None
         if use_intraday:
-            today_bar = fetch_intraday_snapshot(pos.ticker)
+            today_bar = DEFAULT_PROVIDER.get_execution_snapshot(pos.ticker)
             if today_bar is not None:
+                execution_timestamps[pos.ticker] = today_bar.completed_at
                 print(
                     f"{Fore.CYAN}[live low={today_bar.low:.2f} "
-                    f"close={today_bar.close:.2f}]{Style.RESET_ALL} ",
+                    f"close={today_bar.close:.2f} at {today_bar.completed_at}]{Style.RESET_ALL} ",
                     end="",
                 )
 
@@ -1041,7 +1054,17 @@ def main() -> None:
                and r.get(POSITION_COL_LAST_CLOSE) is not None
                and r.get(POSITION_COL_SHARES) is not None
         ]
+        had_sell_signals = bool(sell_rows)
         sell_rows = drop_stale_sell_rows(sell_rows, market_now(TSX_TZ).date())
+        executable_rows = []
+        for row in sell_rows:
+            ticker = row[SIGNAL_COL_TICKER]
+            completed_at = execution_timestamps.get(ticker)
+            if is_fresh_execution_price(row[POSITION_COL_LAST_CLOSE], completed_at, MAX_MONITOR_QUOTE_AGE):
+                executable_rows.append({**row, "quote_completed_at": completed_at})
+            else:
+                print(f"  {Fore.YELLOW}{ticker}: stale or missing execution quote — sell skipped.{Style.RESET_ALL}")
+        sell_rows = executable_rows
 
         if sell_rows:
             funds_state = execute_virtual_sells(
@@ -1052,7 +1075,7 @@ def main() -> None:
             funds_before = funds_state.get("funds_before", funds_before)
             funds_gained = funds_state.get("funds_gained", 0.0)
             realized_pnl = funds_state.get("realized_pnl", 0.0)
-        else:
+        elif not had_sell_signals:
             print(f"\n  {Fore.GREEN}✅  No SELL signals — all positions held.{Style.RESET_ALL}")
     else:
         sell_count = len([r for r in rows if r.get(POSITION_COL_STATUS) == "SELL"])

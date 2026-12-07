@@ -28,6 +28,8 @@ import pytest
 
 import db as db_module
 from auto_pipeline import load_signal_db, save_signal_db
+from time_utils import market_now
+from market_data import SessionQuote
 from db import (
     get_all_trades,
     get_cash,
@@ -97,7 +99,7 @@ def market_open():
 def _intent(**overrides) -> dict:
     base = {
         "ticker": "RY.TO",
-        "signal_date": "2026-05-14",
+        "signal_date": "2026-05-13",
         "alert_state": "CONFIRMED",
         "priority": 1,
         "pattern": "VCP",
@@ -134,7 +136,7 @@ def test_virtual_buy_inserts_position_and_deducts_cash():
     set_cash(10_000.0)
     save_intents([_intent(ticker="RY.TO", entry_price_planned=42.50, stop_price=40.00)])
 
-    with patch("virtual_buy.fetch_latest_price", return_value=42.50):
+    with patch("virtual_buy.fetch_latest_price", return_value=SessionQuote(42.50, market_now())):
         run_virtual_buy(top_n=None, dry_run=False)
 
     positions = get_open_positions()
@@ -149,7 +151,7 @@ def test_virtual_buy_marks_intent_executed():
     set_cash(10_000.0)
     save_intents([_intent()])
 
-    with patch("virtual_buy.fetch_latest_price", return_value=42.50):
+    with patch("virtual_buy.fetch_latest_price", return_value=SessionQuote(42.50, market_now())):
         run_virtual_buy(top_n=None, dry_run=False)
 
     assert load_pending_intents().empty
@@ -159,7 +161,7 @@ def test_virtual_buy_records_buy_transaction():
     set_cash(10_000.0)
     save_intents([_intent(ticker="RY.TO", pattern="VCP")])
 
-    with patch("virtual_buy.fetch_latest_price", return_value=42.50):
+    with patch("virtual_buy.fetch_latest_price", return_value=SessionQuote(42.50, market_now())):
         run_virtual_buy(top_n=None, dry_run=False)
 
     tx = get_transactions()
@@ -177,7 +179,7 @@ def test_virtual_buy_respects_top_n():
         _intent(ticker="ENB.TO", priority=3),
     ])
 
-    with patch("virtual_buy.fetch_latest_price", return_value=42.50):
+    with patch("virtual_buy.fetch_latest_price", return_value=SessionQuote(42.50, market_now())):
         run_virtual_buy(top_n=1, dry_run=False)
 
     positions = get_open_positions()
@@ -190,7 +192,7 @@ def test_virtual_buy_skips_already_owned_ticker():
     insert_position("RY.TO", "2026-05-01", 42.50, 100)
     save_intents([_intent(ticker="RY.TO")])
 
-    with patch("virtual_buy.fetch_latest_price", return_value=42.50):
+    with patch("virtual_buy.fetch_latest_price", return_value=SessionQuote(42.50, market_now())):
         run_virtual_buy(top_n=None, dry_run=False)
 
     # Position count unchanged (still just the original one)
@@ -218,7 +220,7 @@ def test_virtual_buy_skips_when_sector_at_cap(monkeypatch):
     insert_position("TD.TO", "2026-05-01", 85.00, 10)
     save_intents([_intent(ticker="BNS.TO", entry_price_planned=60.00, stop_price=57.00)])
 
-    with patch("virtual_buy.fetch_latest_price", return_value=60.00):
+    with patch("virtual_buy.fetch_latest_price", return_value=SessionQuote(60.00, market_now())):
         run_virtual_buy(top_n=None, dry_run=False)
 
     # Sector already holds 2 (the cap) — BNS.TO is not bought.
@@ -235,7 +237,7 @@ def test_virtual_buy_allows_new_sector_when_other_sector_at_cap(monkeypatch):
     insert_position("TD.TO", "2026-05-01", 85.00, 10)
     save_intents([_intent(ticker="SHOP.TO", entry_price_planned=100.00, stop_price=95.00)])
 
-    with patch("virtual_buy.fetch_latest_price", return_value=100.00):
+    with patch("virtual_buy.fetch_latest_price", return_value=SessionQuote(100.00, market_now())):
         run_virtual_buy(top_n=None, dry_run=False)
 
     tickers = {p["ticker"] for p in get_open_positions()}
@@ -259,7 +261,7 @@ def test_virtual_buy_does_nothing_when_cash_is_zero():
     set_cash(0.0)
     save_intents([_intent()])
 
-    with patch("virtual_buy.fetch_latest_price", return_value=42.50):
+    with patch("virtual_buy.fetch_latest_price", return_value=SessionQuote(42.50, market_now())):
         run_virtual_buy(top_n=None, dry_run=False)
 
     assert get_open_positions() == []
@@ -272,7 +274,7 @@ def test_virtual_buy_does_nothing_when_portfolio_full():
         insert_position(f"T{i}.TO", "2026-05-01", 10.0, 100)
     save_intents([_intent(ticker="NEW.TO")])
 
-    with patch("virtual_buy.fetch_latest_price", return_value=42.50):
+    with patch("virtual_buy.fetch_latest_price", return_value=SessionQuote(42.50, market_now())):
         run_virtual_buy(top_n=None, dry_run=False)
 
     assert len(get_open_positions()) == MAX_POSITIONS
@@ -287,7 +289,7 @@ def test_virtual_buy_dry_run_writes_nothing():
     set_cash(10_000.0)
     save_intents([_intent()])
 
-    with patch("virtual_buy.fetch_latest_price", return_value=42.50):
+    with patch("virtual_buy.fetch_latest_price", return_value=SessionQuote(42.50, market_now())):
         run_virtual_buy(top_n=None, dry_run=True)
 
     assert get_open_positions() == []
@@ -307,7 +309,7 @@ def test_virtual_buy_skips_intent_on_gap_up():
     gapped_price = planned * (1 + gap_pct / 100 + 0.01)  # just over the limit
     save_intents([_intent(entry_price_planned=planned)])
 
-    with patch("virtual_buy.fetch_latest_price", return_value=gapped_price), \
+    with patch("virtual_buy.fetch_latest_price", return_value=SessionQuote(gapped_price, market_now())), \
          patch("virtual_buy.GAP_FILTER_PCT", gap_pct):
         run_virtual_buy(top_n=None, dry_run=False)
 
@@ -322,7 +324,7 @@ def test_virtual_buy_executes_when_price_within_gap_filter():
     within_price = planned * (1 + gap_pct / 100 - 0.005)  # just under the limit
     save_intents([_intent(entry_price_planned=planned, stop_price=40.00)])
 
-    with patch("virtual_buy.fetch_latest_price", return_value=within_price), \
+    with patch("virtual_buy.fetch_latest_price", return_value=SessionQuote(within_price, market_now())), \
          patch("virtual_buy.GAP_FILTER_PCT", gap_pct):
         run_virtual_buy(top_n=None, dry_run=False)
 
@@ -335,7 +337,7 @@ def test_virtual_buy_ignores_gap_up_when_filter_disabled():
     gapped_price = planned * 1.10  # far above any gap limit
     save_intents([_intent(entry_price_planned=planned, stop_price=40.00)])
 
-    with patch("virtual_buy.fetch_latest_price", return_value=gapped_price), \
+    with patch("virtual_buy.fetch_latest_price", return_value=SessionQuote(gapped_price, market_now())), \
          patch("virtual_buy.GAP_FILTER_PCT", None):
         run_virtual_buy(top_n=None, dry_run=False)
 
@@ -525,7 +527,7 @@ def test_pipeline_intents_consumed_by_virtual_buy():
 
     # virtual_buy runs next morning and fills them
     prices = {"RY.TO": 42.50, "TD.TO": 85.00}
-    with patch("virtual_buy.fetch_latest_price", side_effect=lambda t: prices[t]):
+    with patch("virtual_buy.fetch_latest_price", side_effect=lambda t: SessionQuote(prices[t], market_now())):
         run_virtual_buy(top_n=None, dry_run=False)
 
     positions = get_open_positions()
@@ -543,7 +545,7 @@ def test_pipeline_intents_then_sell_full_lifecycle():
     set_cash(10_000.0)
     save_intents([_intent(ticker="RY.TO", entry_price_planned=42.50, stop_price=40.00)])
 
-    with patch("virtual_buy.fetch_latest_price", return_value=42.50):
+    with patch("virtual_buy.fetch_latest_price", return_value=SessionQuote(42.50, market_now())):
         run_virtual_buy(top_n=None, dry_run=False)
 
     cash_after_buy = get_cash()

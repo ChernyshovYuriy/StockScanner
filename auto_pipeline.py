@@ -58,7 +58,7 @@ from schema_keys import SIGNAL_DB_COLS, SIGNAL_COL_ALERT_SENT, SIGNAL_COL_CONSEC
     SIGNAL_COL_TARGET_2R, SIGNAL_COL_TARGET_3R, SIGNAL_COL_TICKER, INTENT_COL_ALERT_STATE, INTENT_COL_CREATED_AT, \
     INTENT_COL_ENTRY_PRICE_PLANNED, INTENT_COL_PRIORITY, INTENT_COL_REASON, INTENT_COL_RR, INTENT_COL_SIGNAL_DATE, \
     INTENT_COL_STATUS, INTENT_COL_STOP_PRICE, INTENT_COL_TARGET_PRICE, INTENT_REQUIRED_COLS
-from time_utils import market_today, date_to_iso_extended, date_to_iso_basic, market_now, next_trading_day
+from time_utils import market_today, date_to_iso_extended, date_to_iso_basic, market_now, next_trading_day, latest_completed_trading_day
 
 warnings.filterwarnings("ignore")
 init(autoreset=True)
@@ -737,6 +737,7 @@ def _is_market_in_uptrend(benchmark: str, sma_period: int = 200) -> bool:
 def run_pipeline(cfg: PipelineConfig) -> pd.DataFrame:
     # Use calendar-day values for signal timestamps (no tz arithmetic).
     today = market_today()
+    completed_session = latest_completed_trading_day()
 
     # ── Resolve account size from funds file if not set ──────────────────────
     if cfg.account_size <= 0:
@@ -819,6 +820,12 @@ def run_pipeline(cfg: PipelineConfig) -> pd.DataFrame:
                 continue
 
             raw.index = pd.to_datetime(raw.index).tz_localize(None)
+            if not cfg.enable_momentum_breakout:
+                source_session = raw.index[-1].date()
+                if source_session != completed_session:
+                    print(f"{Fore.YELLOW}daily bar {source_session} does not match completed session "
+                          f"{completed_session}{Style.RESET_ALL}")
+                    continue
 
             close = raw["Close"].squeeze()
             high = raw["High"].squeeze()
@@ -985,6 +992,9 @@ def run_pipeline(cfg: PipelineConfig) -> pd.DataFrame:
                 INTENT_COL_TARGET_PRICE: row.get("target_2R", ""),
                 INTENT_COL_RR: row.get("R:R", ""),
             })
+        if not cfg.enable_momentum_breakout:
+            for intent in candidates_queue:
+                intent["signal_date"] = completed_session.isoformat()
     else:
         print(f"  {Fore.RED}[regime] Market below SMA{cfg.regime_sma_period} — "
               f"candidates queue left empty (no new buys){Style.RESET_ALL}")
