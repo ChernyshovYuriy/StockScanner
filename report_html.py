@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import os
 from datetime import date
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from schema_keys import POSITION_COL_ENTRY_DATE, POSITION_COL_ENTRY_PRICE, POSITION_COL_LAST_CLOSE, \
     POSITION_COL_PNL_DOLLARS, \
@@ -640,7 +640,11 @@ def append_positions_report(
         path: str,
         date_str: str,
         rows: List[Dict[str, Any]],
+        unrealised_pnl: Optional[float] = None,
 ) -> None:
+    """unrealised_pnl: the P&L of the positions still open, when the caller
+    knows it (position_monitor.py: rows it just sold are realised). None sums
+    pnl_$ over every row."""
     sell_rows = [r for r in rows if str(r.get("status", "")).upper() == "SELL"]
     hold_rows = [r for r in rows if str(r.get("status", "")).upper() == "HOLD"]
     other_rows = [r for r in rows if str(r.get("status", "")).upper() not in ("SELL", "HOLD")]
@@ -648,8 +652,8 @@ def append_positions_report(
 
     pnl_pill: tuple = ()
     try:
-        total = sum(float(r.get("pnl_$", 0) or 0)
-                    for r in rows if r.get("pnl_$") not in (None, "&mdash;", ""))
+        total = unrealised_pnl if unrealised_pnl is not None else sum(
+            float(r.get("pnl_$", 0) or 0) for r in rows if r.get("pnl_$") not in (None, "&mdash;", ""))
         col = C["forming"] if total >= 0 else C["confirmed"]
         pnl_pill = (("Unrealised P&L", f"${total:+,.2f}", col),)
     except Exception:

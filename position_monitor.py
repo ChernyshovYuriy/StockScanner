@@ -50,7 +50,7 @@ from colorama import Fore, Style, init
 from concurrent_utils import acquire_lock
 from config import CACHE_PATH, IDLE_CASH_PARK_TICKER, LOGS_PATH, PositionMonitorMode, REPORT_POSITION_PATH, \
     ALERTS_PATH
-from db import get_cash, get_open_positions_df, init_db, insert_trade
+from db import get_cash, get_open_positions_df, get_parked, init_db, insert_trade
 from idle_cash import park_excess, parked_shares
 from log_utils import log
 from market_data import DEFAULT_PROVIDER, TodayBar
@@ -652,14 +652,16 @@ def drop_stale_sell_rows(sell_rows: List[Dict], today: date) -> List[Dict]:
 def _funds_summary_html(funds_before: float, funds_after: float, funds_gained: float,
                         realized_pnl: float = 0.0,
                         unrealised_pnl: float = 0.0,
-                        unrealised_position_value: float = 0.0) -> str:
+                        unrealised_position_value: float = 0.0,
+                        parked_value: float = 0.0) -> str:
     """
     Render a small HTML card summarising the funds state for this monitor run.
 
     funds_gained: gross sell proceeds (always >= 0 when positions are closed)
     realized_pnl: actual gain/loss from closed positions (can be negative)
-    unrealised_pnl: current paper gain/loss on all open (HOLD) positions
-    unrealised_position_value: current market value of all open (HOLD) positions
+    unrealised_pnl: current paper gain/loss on all positions still open
+    unrealised_position_value: current market value of all positions still open
+    parked_value: idle cash parked in IDLE_CASH_PARK_TICKER, at its current price
     """
 
     def _fmt_pnl(pnl: float) -> str:
@@ -678,12 +680,18 @@ def _funds_summary_html(funds_before: float, funds_after: float, funds_gained: f
     else:
         sell_section = f"<li><b>Funds remaining</b>: ${funds_after:,.2f}</li>"
 
-    total_funds_available = funds_after + unrealised_position_value
+    if parked_value > 0:
+        sell_section += f"<li><b>Parked in {IDLE_CASH_PARK_TICKER}</b>: ${parked_value:,.2f}</li>"
+        parts = "cash + open positions + parked"
+    else:
+        parts = "cash + open positions"
+
+    total_funds_available = funds_after + unrealised_position_value + parked_value
     total_pnl = realized_pnl + unrealised_pnl
     tpnl_color = "#0a7c4e" if total_pnl >= 0 else "#c0152f"
     summary_section = (
         f"<li><b>Total funds available</b>: ${total_funds_available:,.2f}"
-        f"<span style='font-size:10px;color:#888888'> (cash + open positions)</span></li>"
+        f"<span style='font-size:10px;color:#888888'> ({parts})</span></li>"
         f"<li><b>Total gain/loss</b>: "
         f"<span style='color:{tpnl_color};font-weight:bold'>"
         f"{_fmt_pnl(total_pnl)}</span></li>"
@@ -704,28 +712,28 @@ def _funds_summary_html(funds_before: float, funds_after: float, funds_gained: f
 
 def _write_position_report(report_file: str, out_df: pd.DataFrame,
                            funds_before: float, funds_after: float,
-                           funds_gained: float, realized_pnl: float = 0.0) -> None:
+                           funds_gained: float, realized_pnl: float = 0.0,
+                           parked_value: float = 0.0) -> None:
     date_str = date_to_iso_basic(market_today())
     rows = out_df.to_dict("records") if not out_df.empty else []
-    append_positions_report(path=report_file, date_str=date_str, rows=rows)
 
-    # Compute unrealised P&L and open position value from remaining HOLD positions
+    # Value every position still open in the database -- not only HOLD rows: a
+    # row flagged SELL but not sold (post-close, or a sell held back as a stale
+    # price) and a NO_DATA row are still held. Priced at this run's last_close,
+    # else at cost (same rule as park_idle_cash).
+    marks: Dict[str, float] = {}
+    if not out_df.empty and {SIGNAL_COL_TICKER, POSITION_COL_LAST_CLOSE}.issubset(out_df.columns):
+        marks = {t: float(px) for t, px in zip(out_df[SIGNAL_COL_TICKER], out_df[POSITION_COL_LAST_CLOSE])
+                 if pd.notna(px)}
+    held = get_open_positions_df()
     unrealised_pnl = 0.0
     unrealised_position_value = 0.0
-    if not out_df.empty and "status" in out_df.columns:
-        hold_mask = out_df["status"].astype(str).str.upper() == "HOLD"
-        hold_df = out_df[hold_mask]
-        if not hold_df.empty:
-            try:
-                unrealised_pnl = float(hold_df["pnl_$"].fillna(0).sum())
-            except Exception:
-                pass
-            try:
-                unrealised_position_value = float(
-                    (hold_df["shares"] * hold_df["last_close"]).fillna(0).sum()
-                )
-            except Exception:
-                pass
+    for t, sh, px in zip(held["ticker"], held["shares"], held["entry_price"]):
+        mark = marks.get(t, float(px))
+        unrealised_position_value += float(sh) * mark
+        unrealised_pnl += float(sh) * (mark - float(px))
+
+    append_positions_report(path=report_file, date_str=date_str, rows=rows, unrealised_pnl=unrealised_pnl)
 
     path = Path(report_file)
     content = path.read_text(encoding="utf-8")
@@ -736,6 +744,7 @@ def _write_position_report(report_file: str, out_df: pd.DataFrame,
         realized_pnl=realized_pnl,
         unrealised_pnl=unrealised_pnl,
         unrealised_position_value=unrealised_position_value,
+        parked_value=parked_value,
     )
     # Funds block is injected just before the report section end marker so it
     # stays visually attached to the day's position table.
@@ -826,6 +835,17 @@ def park_idle_cash(rows: List[Dict], dry_run: bool) -> int:
     return n
 
 
+def parked_value() -> float:
+    """Market value of the idle cash parked in IDLE_CASH_PARK_TICKER: at its
+    live price when there is one, else at the price of its last park trade."""
+    held = parked_shares()
+    if not held:
+        return 0.0
+    snap = fetch_intraday_snapshot(IDLE_CASH_PARK_TICKER)
+    price = snap.close if snap is not None else get_parked()[IDLE_CASH_PARK_TICKER.upper()]["last_price"]
+    return held * price
+
+
 def __run_send_report():
     cfg = SendConfig(
         file=REPORT_POSITION_PATH,
@@ -877,7 +897,6 @@ def main() -> None:
     init_db()
     dry_run = args.dry_run
     funds_before = get_cash()
-    funds_after = funds_before
     funds_gained = 0.0
     realized_pnl = 0.0
 
@@ -1018,7 +1037,6 @@ def main() -> None:
                 dry_run=dry_run,
             )
             funds_before = funds_state.get("funds_before", funds_before)
-            funds_after = funds_state.get("funds_after", funds_after)
             funds_gained = funds_state.get("funds_gained", 0.0)
             realized_pnl = funds_state.get("realized_pnl", 0.0)
         else:
@@ -1028,26 +1046,32 @@ def main() -> None:
         if sell_count:
             print(
                 f"\n  {Fore.YELLOW}⚠  {sell_count} SELL signal(s) detected. "
-                f"Re-run with --execute-sells to act on them.{Style.RESET_ALL}"
+                f"Sells execute only in a pre-close run while the market is open.{Style.RESET_ALL}"
             )
 
     # ── Park idle cash (after the sells, so today's proceeds are included) ───
     if execute_sells:
         park_idle_cash(rows, dry_run)
 
-    # ── Write standalone position monitor HTML report ────────────────────────
-    report_file = str(Path(REPORT_POSITION_PATH))
-    _write_position_report(
-        report_file=report_file,
-        out_df=out_df,
-        funds_before=funds_before,
-        funds_after=funds_after,
-        funds_gained=funds_gained,
-        realized_pnl=realized_pnl,
-    )
+    # A dry run changes nothing, so it neither adds a day to the shared report
+    # file (which every later run emails) nor sends one.
+    if dry_run:
+        print(f"  {Fore.CYAN}[DRY RUN] Report not written or emailed.{Style.RESET_ALL}")
+    else:
+        # ── Write standalone position monitor HTML report ────────────────────
+        report_file = str(Path(REPORT_POSITION_PATH))
+        _write_position_report(
+            report_file=report_file,
+            out_df=out_df,
+            funds_before=funds_before,
+            funds_after=get_cash(),  # after the sells and any parking
+            funds_gained=funds_gained,
+            realized_pnl=realized_pnl,
+            parked_value=parked_value(),
+        )
 
-    # ── Send HTML report via email ─────────────────────────────────────────────
-    __run_send_report()
+        # ── Send HTML report via email ─────────────────────────────────────────
+        __run_send_report()
 
     log(service, run_id, "completed", positions=len(positions), mode=mode)
     lock_file.close()
