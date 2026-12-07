@@ -60,7 +60,7 @@ from schema_keys import POSITION_COL_ENTRY_DATE, POSITION_COL_ENTRY_PRICE, POSIT
     POSITION_COL_PNL_PCT, POSITION_COL_REASON, POSITION_COL_SHARES, POSITION_COL_STATUS, POSITIONS_COLS, \
     SIGNAL_COL_TICKER
 from send_report import send_report, send_text_email, send_transaction_email, SendConfig
-from time_utils import date_to_iso_basic, is_market_open, market_now, market_today, previous_trading_day
+from time_utils import count_trading_sessions, date_to_iso_basic, is_market_open, market_now, market_today, previous_trading_day
 
 init(autoreset=True)
 
@@ -204,7 +204,16 @@ def download_ohlc(ticker: str, start: date, end: Optional[date] = None) -> pd.Da
         return pd.DataFrame()
 
 
-def load_or_fetch_data(ticker: str, start: date) -> pd.DataFrame:
+def completed_daily_history(df: pd.DataFrame, pre_close_session: Optional[date]) -> pd.DataFrame:
+    """Exclude the current session's daily row from Core pre-close history."""
+    if pre_close_session is None or df.empty:
+        return df
+    return df[df.index.date < pre_close_session]
+
+
+def load_or_fetch_data(
+        ticker: str, start: date, *, pre_close_session: Optional[date] = None
+) -> pd.DataFrame:
     """Load daily bars from local cache if available, else download and cache."""
     CACHE_DATA_DIR.mkdir(parents=True, exist_ok=True)
     cache_path = CACHE_DATA_DIR / f"{ticker.replace('/', '_')}.csv"
@@ -234,6 +243,7 @@ def load_or_fetch_data(ticker: str, start: date) -> pd.DataFrame:
     else:
         df = fetched
 
+    df = completed_daily_history(df, pre_close_session)
     if ENABLE_CACHE and not df.empty:
         out = df.copy()
         out.insert(0, "Date", out.index)
@@ -278,6 +288,8 @@ def compute_signals(
         today_bar: Optional[TodayBar] = None,
         exit_params: Optional["ExitParams"] = None,
         planned_stop: Optional[float] = None,
+        *,
+        pre_close_session: Optional[date] = None,
 ) -> Dict[str, object]:
     """
     Compute stops and exit signals for a single position.
@@ -296,6 +308,9 @@ def compute_signals(
                   entry - initial_stop_atr_k × ATR, so the exit matches the
                   (swing-low-aware) stop the trade was sized against.  None =
                   recompute from ATR (default; live behaviour unchanged).
+    pre_close_session: Core intraday evaluation date. Only earlier daily bars
+                  feed ATR, peak close and the chandelier. Holding age includes
+                  this TSX session even if its daily bar is absent.
     """
     ep = exit_params if exit_params is not None else ExitParams()
     entry_dt = pd.Timestamp(pos.entry_date)
@@ -307,7 +322,7 @@ def compute_signals(
         return {"ticker": pos.ticker, "status": "BAD_DATA",
                 "reason": f"Invalid entry_price ({pos.entry_price})"}
 
-    df = df.copy()
+    df = completed_daily_history(df, pre_close_session).copy()
     _required = {"High", "Low", "Close"}
     if df.empty or not _required.issubset(df.columns):
         return {"ticker": pos.ticker, "status": "NO_DATA", "reason": "No OHLC data"}
@@ -329,16 +344,17 @@ def compute_signals(
 
     # ── Bars from entry onwards ───────────────────────────────────────────────
     after_entry = df[df.index.normalize() >= entry_dt.normalize()]
-    if after_entry.empty:
+    entered_this_session = today_bar is not None and pre_close_session == pos.entry_date
+    if after_entry.empty and not entered_this_session:
         return {"ticker": pos.ticker, "status": "NO_DATA",
                 "reason": f"No bars on/after entry_date ({pos.entry_date})"}
 
     # ── Stop levels ───────────────────────────────────────────────────────────
     # Chandelier anchors to the highest HIGH since entry (uses daily wicks, intentional)
-    hh_since_entry = float(after_entry["High"].max())
+    hh_since_entry = pos.entry_price if after_entry.empty else float(after_entry["High"].max())
     # Peak close-to-date profit since entry — arms the chandelier and drives the
     # giveback rule.  Uses daily Close to avoid inflating with intraday wicks.
-    peak_price = float(after_entry["Close"].max())
+    peak_price = pos.entry_price if after_entry.empty else float(after_entry["Close"].max())
     max_pnl_pct = (peak_price / pos.entry_price - 1.0) * 100.0
     # Honour the planned stop (swing-low-aware, carried from the buy intent) when
     # provided; otherwise fall back to the ATR-derived stop (live behaviour unchanged).
@@ -371,7 +387,7 @@ def compute_signals(
         last_low = today_bar.low
         last_close = today_bar.close
         price_source = today_bar.source
-        last_date = market_now(TSX_TZ).date()
+        last_date = pre_close_session or market_now(TSX_TZ).date()
     else:
         last_bar = df.iloc[-1]
         last_low = float(last_bar["Low"])
@@ -382,7 +398,11 @@ def compute_signals(
     # ── PnL ──────────────────────────────────────────────────────────────────
     pnl_pct = (last_close / pos.entry_price - 1.0) * 100.0
 
-    tdays = trading_days_since_entry(df, entry_dt)
+    tdays = (
+        count_trading_sessions(pos.entry_date, pre_close_session)
+        if pre_close_session is not None
+        else trading_days_since_entry(df, entry_dt)
+    )
 
     # ── Exit conditions ───────────────────────────────────────────────────────
     reasons: List[str] = []
@@ -925,6 +945,7 @@ def main() -> None:
     # bars and suppress sells so we never transact on stale prices.
     market_open = is_market_open()
     use_intraday = mode == PositionMonitorMode.PRE_CLOSE and market_open
+    pre_close_session = market_today().date() if use_intraday else None
     execute_sells = mode == PositionMonitorMode.PRE_CLOSE and market_open
 
     if mode == PositionMonitorMode.PRE_CLOSE and not market_open:
@@ -968,7 +989,7 @@ def main() -> None:
                 pd.Timestamp(pos.entry_date) - pd.Timedelta(days=LOOKBACK_DAYS_BEFORE_ENTRY)
         ).date()
 
-        df = load_or_fetch_data(pos.ticker, start=start)
+        df = load_or_fetch_data(pos.ticker, start=start, pre_close_session=pre_close_session)
 
         if df.empty or len(df) < MIN_BARS_REQUIRED:
             print(f"{Fore.YELLOW}insufficient data ({len(df)} bars){Style.RESET_ALL}")
@@ -1003,7 +1024,9 @@ def main() -> None:
             stale.append(stale_rec)
             continue
 
-        result = compute_signals(pos, df, today_bar=today_bar, planned_stop=pos.stop_price)
+        result = compute_signals(
+            pos, df, today_bar=today_bar, planned_stop=pos.stop_price, pre_close_session=pre_close_session
+        )
 
         status = result.get(POSITION_COL_STATUS, "")
         color = Fore.RED if status == "SELL" else Fore.GREEN

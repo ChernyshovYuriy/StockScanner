@@ -28,6 +28,7 @@ from position_monitor import (
     LOOKBACK_DAYS_BEFORE_ENTRY,
     MIN_BARS_REQUIRED,
     check_stale_data,
+    completed_daily_history,
     compute_signals,
     parse_positions_from_db,
     stale_no_data_row,
@@ -43,7 +44,7 @@ from schema_keys import (
     POSITION_COL_STATUS,
     SIGNAL_COL_TICKER,
 )
-from time_utils import is_market_open
+from time_utils import is_market_open, market_today
 
 import dashboard_market_data
 # Batched, memoized stand-ins for position_monitor's per-ticker Yahoo fetches
@@ -104,6 +105,7 @@ def _build_live_positions() -> List[Dict]:
         return []
 
     use_intraday = is_market_open()
+    pre_close_session = market_today().date() if use_intraday else None
     rows: List[Dict] = []
 
     starts: Dict[str, object] = {}
@@ -116,7 +118,7 @@ def _build_live_positions() -> List[Dict]:
         start = (
             pd.Timestamp(pos.entry_date) - pd.Timedelta(days=LOOKBACK_DAYS_BEFORE_ENTRY)
         ).date()
-        df = load_or_fetch_data(pos.ticker, start=start)
+        df = completed_daily_history(load_or_fetch_data(pos.ticker, start=start), pre_close_session)
 
         if df.empty or len(df) < MIN_BARS_REQUIRED:
             rows.append(_no_data_row(pos, f"Insufficient bars ({len(df)})", use_intraday, df))
@@ -133,7 +135,9 @@ def _build_live_positions() -> List[Dict]:
         if stale_rec is not None:
             rows.append(_no_data_row(pos, stale_no_data_row(stale_rec)[POSITION_COL_REASON], use_intraday, df))
             continue
-        result = compute_signals(pos, df, today_bar=today_bar, planned_stop=pos.stop_price)
+        result = compute_signals(
+            pos, df, today_bar=today_bar, planned_stop=pos.stop_price, pre_close_session=pre_close_session
+        )
         rows.append(result)
 
     return rows

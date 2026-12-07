@@ -250,7 +250,7 @@ def _run_pre_close(monkeypatch, tmp_path, last_bar_day: str, real_session_check:
     if not real_session_check:
         monkeypatch.setattr(pm, "is_market_open", lambda: True)
     monkeypatch.setattr(pm.DEFAULT_PROVIDER, "get_execution_snapshot", lambda t: None)
-    monkeypatch.setattr(pm, "load_or_fetch_data", lambda t, start: df)
+    monkeypatch.setattr(pm, "load_or_fetch_data", lambda t, start, **kwargs: pm.completed_daily_history(df, kwargs.get("pre_close_session")))
     monkeypatch.setattr(pm, "LOGS_PATH", tmp_path)
     monkeypatch.setattr(pm, "_write_position_report", lambda **k: None)
     monkeypatch.setattr(pm, "__run_send_report", lambda: None)
@@ -325,7 +325,7 @@ def test_stale_data_alert_not_sent_on_dry_run(monkeypatch, tmp_path):
     monkeypatch.setattr(pm, "log", lambda *a, **k: None)
     monkeypatch.setattr(pm, "is_market_open", lambda: True)
     monkeypatch.setattr(pm.DEFAULT_PROVIDER, "get_execution_snapshot", lambda t: None)
-    monkeypatch.setattr(pm, "load_or_fetch_data", lambda t, start: df)
+    monkeypatch.setattr(pm, "load_or_fetch_data", lambda t, start, **kwargs: pm.completed_daily_history(df, kwargs.get("pre_close_session")))
     monkeypatch.setattr(pm, "LOGS_PATH", tmp_path)
     monkeypatch.setattr(pm, "_write_position_report", lambda **k: None)
     monkeypatch.setattr(pm, "__run_send_report", lambda: None)

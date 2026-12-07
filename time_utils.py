@@ -165,6 +165,16 @@ def last_trading_day_on_or_before(day: "date_cls") -> "date_cls":
     return previous_trading_day(day)
 
 
+def count_trading_sessions(start: "date_cls", end: "date_cls") -> int:
+    """Count TSX trading sessions between two dates, inclusive."""
+    count = 0
+    session = next_trading_day(start - timedelta(days=1))
+    while session <= end:
+        count += 1
+        session = next_trading_day(session)
+    return count
+
+
 def latest_completed_trading_day() -> "date_cls":
     """Return the most recent TSX session whose regular trading has ended."""
     now = market_now()

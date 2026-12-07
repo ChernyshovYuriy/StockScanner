@@ -199,3 +199,24 @@ def test_build_live_positions_caches_within_ttl(monkeypatch):
     dashboard_positions.build_live_positions()
 
     assert call_count["n"] == 1
+
+
+def test_core_dashboard_uses_completed_history_at_pre_close(monkeypatch):
+    session = pd.Timestamp("2026-09-30", tz="America/Toronto")
+    insert_position("AC.TO", "2026-09-02", 100.0, 1, stop_price=90.0)
+    dates = pd.bdate_range(end=session.date(), periods=50)
+    bars = pd.DataFrame({"High": 101.0, "Low": 99.0, "Close": 100.0}, index=dates)
+    bars.loc[session.date().isoformat()] = [200.0, 99.0, 200.0]
+
+    monkeypatch.setattr(dashboard_positions, "market_today", lambda: session)
+    monkeypatch.setattr(dashboard_positions, "is_market_open", lambda: True)
+    monkeypatch.setattr(dashboard_positions.dashboard_market_data, "prefetch", lambda *args, **kwargs: None)
+    monkeypatch.setattr(dashboard_positions, "load_or_fetch_data", lambda *args, **kwargs: bars)
+    monkeypatch.setattr(dashboard_positions, "fetch_intraday_snapshot", lambda ticker: _TodayBar(close=98.0))
+
+    row = dashboard_positions.build_live_positions()[0]
+
+    assert row["tdays"] == 20
+    assert row["last_close"] == 98.0
+    assert row["stop_price"] == 90.0
+    assert row["reason"].startswith("TIME_STOP(20d,")

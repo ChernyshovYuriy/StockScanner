@@ -99,3 +99,11 @@ The Core pipeline requires the latest daily bar to match the most recent complet
 Core virtual fills require a completed, timestamped intraday bar. The maximum age from bar completion is five minutes for entries and their XIU funding trades, and ten minutes for Monitor sells and XIU parking. The buy runner rechecks the session before writing orders. Daily fallback prices can still produce informational sell signals, but cannot fill a virtual sale. A feed whose delay exceeds the age limit will cause trades to be skipped. The age limits were selected for paper execution and have not been calibrated against a live feed sample.
 
 The targeted tests use pinned clocks, offline quote fixtures, and local EODHD daily replay. EODHD daily bars exercise the Monitor with simulated intraday timestamps and do not establish timing performance or live feed latency.
+
+### Core pre-close exit consistency
+
+The scheduled Core Monitor and its dashboard count holding days by TSX sessions through the evaluation date, including the entry session. A missing ticker bar does not remove a session from the holding count. Before the close, ATR, peak profit, and the chandelier use completed prior daily bars. The current intraday quote supplies the mark and stop evaluation. A new position can use its initial stop on the entry day before any daily bar exists for that position.
+
+The Core pre-close loader removes today's partial daily row before writing its cache. The standard daily backtest still models decisions on completed daily closes. A pre-close replay can pass the evaluation session and an intraday snapshot to the shared signal calculation. EODHD regression tests use daily prices as snapshot fixtures, so they verify the cutoff and holding-count behavior.
+
+Existing shared cache rows have no completion metadata. This change filters the current-session row and prevents new partial writes by the Core pre-close loader. It does not establish the provenance of older cached rows.

@@ -286,16 +286,17 @@ def test_snapshot_path_prices_from_today_bar(eod):
     set_backtest_clock(datetime(2026, 11, 23, 15, 50, tzinfo=TSX_TZ))
     try:
         pos = Position(t, date.fromisoformat(entry), px, 28.0)
-        with_snap = compute_signals(pos, _window(df, entry, "2026-11-20"), today_bar=snap, planned_stop=stop)
+        with_snap = compute_signals(
+            pos, _window(df, entry, "2026-11-20"), today_bar=snap, planned_stop=stop,
+            pre_close_session=date(2026, 11, 23),
+        )
         daily = compute_signals(pos, _window(df, entry, "2026-11-23"), planned_stop=stop)
     finally:
         set_backtest_clock(None)
     assert with_snap["status"] == daily["status"] == "SELL"
     assert with_snap["price_source"] == "eodhd-session" and with_snap["last_date"] == "2026-11-23"
     assert with_snap["last_close"] == daily["last_close"]
-    # the session count comes from the daily bars only, so it lags by one
-    # when today's bar is missing from them
-    assert with_snap["tdays"] == daily["tdays"] - 1
+    assert with_snap["tdays"] == daily["tdays"]
 
 
 def test_bad_entry_price(eod):
@@ -869,3 +870,61 @@ def test_same_session_stale_quotes_cannot_sell_or_park(eod, run, capsys):
     assert get_cash() == pytest.approx(500.0)
     assert get_all_trades().empty and get_parked() == {}
     assert "stale or missing execution quote" in capsys.readouterr().out
+
+
+def test_pre_close_session_20_is_independent_of_missing_and_partial_daily_bars(eod):
+    ticker, entry = "AC.TO", "2026-09-02"
+    session = date(2026, 9, 30)
+    bars = _window(eod["split"][ticker], entry, session)
+    current = bars.iloc[-1]
+    snapshot = TodayBar(float(current.Low), float(current.Close), float(current.High), "eodhd-session")
+    position = Position(ticker, date.fromisoformat(entry), 27.97, 1.0, 25.94)
+    prior = bars.iloc[:-1].drop(pd.Timestamp("2026-09-08"))
+    partial = bars.iloc[[-1]].assign(High=100.0, Close=100.0)
+
+    # Labour Day and weekends do not count. The missing September 8 price bar
+    # does not change the number of exchange sessions held.
+    without_today = compute_signals(
+        position, prior, today_bar=snapshot, planned_stop=position.stop_price, pre_close_session=session,
+    )
+    with_today = compute_signals(
+        position, pd.concat([prior, partial]), today_bar=snapshot,
+        planned_stop=position.stop_price, pre_close_session=session,
+    )
+
+    assert with_today == without_today
+    assert with_today["tdays"] == 20
+    assert with_today["reason"].startswith("TIME_STOP(20d,")
+    assert with_today["stop_price"] == position.stop_price
+    assert with_today["max_pnl_%"] < pm.CHAND_ARM_PCT
+
+
+def test_pre_close_entry_session_can_use_initial_stop_without_daily_bar(eod):
+    ticker, entry = "PSK.TO", "2026-11-11"
+    session = date.fromisoformat(entry)
+    bars = _window(eod["split"][ticker], entry, "2026-11-10")
+    position = Position(ticker, session, 35.62, 28.0, 33.89)
+    snapshot = TodayBar(33.0, 33.5, 36.0, "offline")
+
+    result = compute_signals(
+        position, bars, today_bar=snapshot, planned_stop=position.stop_price, pre_close_session=session,
+    )
+
+    assert result["tdays"] == 1
+    assert result["max_pnl_%"] == 0
+    assert result["stop_price"] == position.stop_price
+    assert result["reason"].startswith("STOP_HIT")
+
+
+def test_core_pre_close_cache_does_not_save_partial_daily_bar(eod, cache_dir, monkeypatch):
+    ticker = "PSK.TO"
+    session = date(2026, 11, 23)
+    bars = _window(eod["split"][ticker], "2026-11-11", session)
+    monkeypatch.setattr(pm, "download_ohlc", lambda *args, **kwargs: bars)
+
+    loaded = pm.load_or_fetch_data(ticker, start=date(2026, 8, 1), pre_close_session=session)
+    assert loaded.index[-1].date() == date(2026, 11, 20)
+
+    monkeypatch.setattr(pm, "download_ohlc", lambda *args, **kwargs: pd.DataFrame())
+    cached = pm.load_or_fetch_data(ticker, start=date(2026, 8, 1), pre_close_session=date(2026, 11, 24))
+    assert cached.index[-1].date() == date(2026, 11, 20)
