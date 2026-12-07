@@ -12,7 +12,7 @@ from config import ALERTS_PATH, CAN_TICKERS_URL, SCREENER_OUT_PATH, REPORT_PATH
 from log_utils import log
 from market_data import DEFAULT_PROVIDER
 from send_report import SendConfig, send_report
-from time_utils import last_trading_day_on_or_before, market_today
+from time_utils import last_trading_day_on_or_before, latest_completed_trading_day, market_today
 
 # ─────────────────────────────────────────────────────────────────────────────
 # REGIME FILTER
@@ -32,8 +32,8 @@ def __check_regime() -> bool:
     This avoids opening new long positions into a declining market — the
     single biggest cause of losses in the 2022-2023 backtest period.
 
-    Returns False (no new buys) when the benchmark data is missing, too short
-    or fails to load: a bullish reading must be verified, never assumed.
+    Returns False (no new buys) when the benchmark data is missing, too short,
+    fails to load, or ends before the latest completed TSX session: a bullish reading must be verified, never assumed.
     Existing positions are unaffected, and a missed evening only skips that
     evening's intents.
     """
@@ -46,6 +46,13 @@ def __check_regime() -> bool:
         close = df["Close"].squeeze().dropna()
         if len(close) < REGIME_SMA_PERIOD:
             print(f"{Fore.YELLOW}  Regime check: insufficient history — treating as BEAR (no new buys){Style.RESET_ALL}")
+            return False
+
+        last_session = pd.Timestamp(close.index[-1]).date()
+        expected = latest_completed_trading_day()
+        if last_session != expected:
+            print(f"{Fore.YELLOW}  Regime check: {BENCHMARK} last bar {last_session} is not the completed "
+                  f"session {expected} — treating as BEAR (no new buys){Style.RESET_ALL}")
             return False
 
         sma200 = float(close.rolling(REGIME_SMA_PERIOD).mean().iloc[-1])

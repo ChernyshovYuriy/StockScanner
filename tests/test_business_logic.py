@@ -25,6 +25,7 @@ from __future__ import annotations
 import tempfile
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from time_utils import TSX_TZ, set_backtest_clock
 from pathlib import Path
 
 import numpy as np
@@ -460,8 +461,12 @@ class TestIsMarketInUptrend:
         assert result is False
 
 
-def _regime_bars(closes):
-    idx = pd.bdate_range("2025-01-01", periods=len(closes))
+# Pinned run time: Monday 2026-12-07 16:30 ET, after the close.
+_REGIME_NOW = datetime(2026, 12, 7, 16, 30, tzinfo=TSX_TZ)
+
+
+def _regime_bars(closes, end="2026-12-07"):
+    idx = pd.bdate_range(end=end, periods=len(closes))
     return pd.DataFrame({"Close": closes}, index=idx)
 
 
@@ -476,20 +481,28 @@ _REGIME_CASES = [
     ("error", _raise, False),
     ("uptrend", lambda *a, **k: _regime_bars([100.0] * 199 + [110.0]), True),
     ("downtrend", lambda *a, **k: _regime_bars([100.0] * 199 + [90.0]), False),
+    ("stale uptrend", lambda *a, **k: _regime_bars([100.0] * 199 + [110.0], end="2026-12-04"), False),
 ]
+
+
+@pytest.fixture
+def _regime_clock():
+    set_backtest_clock(_REGIME_NOW)
+    yield
+    set_backtest_clock(None)
 
 
 class TestRegimeFailsClosed:
     """Both live regime gates allow new buys only on a verified uptrend."""
 
     @pytest.mark.parametrize("name,fetch,expected", _REGIME_CASES, ids=[c[0] for c in _REGIME_CASES])
-    def test_pipeline_gate(self, monkeypatch, name, fetch, expected):
+    def test_pipeline_gate(self, monkeypatch, _regime_clock, name, fetch, expected):
         import auto_pipeline
         monkeypatch.setattr(auto_pipeline.DEFAULT_PROVIDER, "get", fetch)
         assert auto_pipeline._is_market_in_uptrend("XIU.TO") is expected
 
     @pytest.mark.parametrize("name,fetch,expected", _REGIME_CASES, ids=[c[0] for c in _REGIME_CASES])
-    def test_main_gate(self, monkeypatch, name, fetch, expected):
+    def test_main_gate(self, monkeypatch, _regime_clock, name, fetch, expected):
         import main
         monkeypatch.setattr(main.DEFAULT_PROVIDER, "get", fetch)
         assert getattr(main, "__check_regime")() is expected

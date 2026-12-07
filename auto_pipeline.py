@@ -700,8 +700,9 @@ def _is_market_in_uptrend(benchmark: str, sma_period: int = 200) -> bool:
     """
     Return True when benchmark last close >= its sma_period-day SMA.
     Uses XIU.TO (TSX 60 ETF) as the TSX proxy by default.
-    Returns False (no new buys) on any data failure: an uptrend must be
-    verified, never assumed from a bad Yahoo fetch.
+    Returns False (no new buys) on any data failure, including a last bar
+    older than the latest completed TSX session: an uptrend must be
+    verified, never assumed from a bad or stale Yahoo fetch.
 
     Fetches via market_data.DEFAULT_PROVIDER (live mode only — the
     backtester has its own _is_market_in_uptrend in backtest_runner.py that
@@ -718,6 +719,12 @@ def _is_market_in_uptrend(benchmark: str, sma_period: int = 200) -> bool:
         close = df["Close"].dropna()
         if len(close) < sma_period:
             print(f"  {Fore.YELLOW}[regime] Insufficient history for {benchmark} — treating as downtrend{Style.RESET_ALL}")
+            return False
+        last_session = pd.Timestamp(close.index[-1]).date()
+        expected = latest_completed_trading_day()
+        if last_session != expected:
+            print(f"  {Fore.YELLOW}[regime] {benchmark} last bar {last_session} is not the completed session "
+                  f"{expected} — treating as downtrend{Style.RESET_ALL}")
             return False
         sma = float(close.rolling(sma_period).mean().iloc[-1])
         last = float(close.iloc[-1])
