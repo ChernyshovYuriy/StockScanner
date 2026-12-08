@@ -24,6 +24,10 @@ function makeSortable(table) {
     const sortValue = cell.dataset.sortValue;
     if (sortValue !== undefined) return { text: sortValue, num: NaN, raw: true };
     const text = cell.textContent.trim();
+    // An ISO date (2026-12-08, optionally with a time) or an HH:MM time
+    // would parseFloat to just its year/hour, tying every row; both sort
+    // correctly as text.
+    if (/^\d{4}-\d{2}-\d{2}/.test(text) || /^\d{2}:\d{2}/.test(text)) return { text, num: NaN, raw: true };
     const num = parseFloat(text.replace(/[$%,+]/g, ""));
     return { text, num, raw: false };
   };
