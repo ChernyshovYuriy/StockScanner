@@ -158,6 +158,16 @@ The dashboard listens on `DASHBOARD_HOST:DASHBOARD_PORT` from `config.py`
 (default `0.0.0.0:8080`, LAN-only, no auth — deliberate for a home-network
 deployment).
 
+HTTPS: Caddy on the Pi serves `https://192.168.7.127` and proxies to the
+dashboard on port 8080 (`system/Caddyfile`, installed as
+`/etc/caddy/Caddyfile`; plain `http://` redirects). The certificate comes from
+mkcert on the desktop: `mkcert -install`, then
+`mkcert -cert-file dashboard.crt -key-file dashboard.key 192.168.7.127 localhost`,
+copied to `/etc/caddy/certs/` (key `root:caddy`, mode 640), then
+`sudo systemctl reload caddy`. The padlock shows only on devices that trust
+the mkcert CA; on a phone, install `$(mkcert -CAROOT)/rootCA.pem` by hand. The
+certificate expires 2029-03-08.
+
 > Timers use `Persistent=false` — a slot missed while the host is down is
 > skipped, not run late on stale prices. Don't change this; it's a
 > deliberate second layer of defence alongside `is_market_open()`.

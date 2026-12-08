@@ -1,0 +1,18 @@
+# HTTPS front for the dashboard (installed on the Pi as /etc/caddy/Caddyfile).
+# Waitress serves plain HTTP only, so Caddy terminates TLS on :443 and
+# proxies to it on localhost:8080. The certificate is issued by mkcert on the
+# desktop (`mkcert 192.168.7.127 localhost`); a browser shows the padlock only
+# on a device that trusts that mkcert CA (`mkcert -install`, or import
+# `$(mkcert -CAROOT)/rootCA.pem` by hand on a phone). Cert files are not in git.
+{
+	auto_https disable_redirects
+}
+
+https://192.168.7.127 {
+	tls /etc/caddy/certs/dashboard.crt /etc/caddy/certs/dashboard.key
+	reverse_proxy 127.0.0.1:8080
+}
+
+http://192.168.7.127 {
+	redir https://192.168.7.127{uri} permanent
+}
