@@ -69,7 +69,7 @@
       <tr data-ticker="{{ r.ticker }}|{{ r.date }}">
         <td><a href="https://ca.finance.yahoo.com/quote/{{ r.ticker }}" target="_blank" rel="noopener">{{ r.ticker }}</a></td>
         <td><span class="badge {{ r.badge }}">{{ r.words }}</span>{% if r.exit_date and r.status == 'stopped' %} {{ r.exit_date }}{% endif %}</td>
-        <td>{{ r.date }}</td>
+        <td data-sort-value="{{ r.date }}">{{ r.date }}</td>
         <td>{{ r.rising_words }}</td>
         <td>{{ '%.2f' | format(r.line) }}</td>
         <td>{{ '%.2f' | format(r.entry) if r.entry is not none else '—' }}</td>
