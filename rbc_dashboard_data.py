@@ -326,6 +326,22 @@ def _track_record(conn) -> dict:
             "track_first": min(e["entry_date"] for e in events)}
 
 
+def build_rbc_track_group(index: int, db_path=RBC_REPORTS_DB_PATH) -> dict:
+    """One Track record group's member stocks (index counts from 1, as on
+    the page). The /rbc page renders only the group rows and fetches a
+    group's stocks when it is opened: all groups' members inlined made the
+    page ~3 MB."""
+    groups = []
+    if Path(db_path).exists():
+        conn = _connect(db_path)
+        try:
+            groups = _track_record(conn)["track_record"]
+        finally:
+            conn.close()
+    group = groups[index - 1] if 1 <= index <= len(groups) else None
+    return {"group": group, "track_horizons": outcomes.HORIZONS}
+
+
 def _has_table(conn, name: str) -> bool:
     return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
                         (name,)).fetchone() is not None

@@ -1,0 +1,1 @@
+{% macro pct(v, signed=True) %}{% if v is none %}—{% else %}<span class="{{ 'rbc-up' if v > 0 else 'rbc-down' if v < 0 }}">{{ '%+.1f'|format(v * 100) if signed else '%.0f'|format(v * 100) }}%</span>{% endif %}{% endmacro %}

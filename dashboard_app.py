@@ -86,7 +86,7 @@ from breakouts_dashboard_data import live_tickers as breakouts_live_tickers
 from minervini_dashboard_data import add_live, build_minervini_state, live_tickers
 from rbc_dashboard_data import ACTION_GROUPS as RBC_ACTION_GROUPS
 from rbc_dashboard_data import TAG_FILTERS as RBC_TAG_FILTERS
-from rbc_dashboard_data import build_rbc_state
+from rbc_dashboard_data import build_rbc_state, build_rbc_track_group
 from rbc_reports_service import run_collector as rbc_run_collector
 from scanner_dashboard_data import build_scanner_state, scanner_criteria_columns
 from scanner_pipeline import run_pipeline as run_scanner_pipeline
@@ -767,6 +767,18 @@ def create_app() -> Flask:
         return render_template("rbc.html", error=error, message=request.args.get("message"),
                                reports_dir=str(RBC_REPORTS_DIR), tag_filters=RBC_TAG_FILTERS,
                                action_groups=RBC_ACTION_GROUPS, **state)
+
+    @app.get("/rbc/track/<int:index>")
+    def rbc_track_group(index: int):
+        """One Track record group's stocks, fetched by /rbc when the group
+        is opened (see build_rbc_track_group)."""
+        try:
+            state = _read_with_retry(lambda: build_rbc_track_group(index))
+        except (sqlite3.Error, OSError):
+            return "Database temporarily unavailable — try again shortly.", 503
+        if state["group"] is None:
+            return "No such group.", 404
+        return render_template("rbc_track_members.html", **state)
 
     @app.post("/rbc/ingest")
     def rbc_ingest():

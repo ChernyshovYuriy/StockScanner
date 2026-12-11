@@ -514,6 +514,13 @@ def test_rbc_page_shows_track_record(client, monkeypatch, tmp_path):
                         lambda **kw: rbc_dashboard_data.build_rbc_state(db_path=path, **kw))
     resp = client.get("/rbc?days=all")
     assert b"Track record" in resp.data and b"+4.0%" in resp.data
+    # The group's stocks are not inlined; /rbc fetches them when it is opened.
+    assert b"WESCO" not in resp.data.split(b"Track record", 1)[1].split(b"</table>", 1)[0]
+    monkeypatch.setattr("dashboard_app.build_rbc_track_group",
+                        lambda index: rbc_dashboard_data.build_rbc_track_group(index, db_path=path))
+    resp = client.get("/rbc/track/1")
+    assert resp.status_code == 200 and b"WESCO" in resp.data and b"+4.0%" in resp.data
+    assert client.get("/rbc/track/99").status_code == 404
 
 
 def test_rbc_page_renders_with_no_db(client, monkeypatch, tmp_path):

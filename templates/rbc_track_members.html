@@ -1,0 +1,25 @@
+{% from "_rbc_macros.html" import pct %}
+{% set g = group %}
+{% if g.members %}
+<table class="rbc-table rbc-track-members">
+  <thead><tr><th class="rbc-tight">Ticker</th><th>Note</th><th class="rbc-tight">Entry</th>
+    <th class="rbc-num">Off 52w high</th><th class="rbc-tight">Turning up</th>
+    {% for h in track_horizons %}<th class="rbc-num">{{ h }}d vs market</th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for e in g.members %}
+    <tr>
+      <td>{% if e.symbol %}<a href="{{ url_for('rbc', ticker=e.symbol) }}">{{ e.symbol }}</a><br>{% endif %}<span class="rbc-exch">{{ e.yahoo_symbol }}</span></td>
+      <td><span class="rbc-company">{{ e.company or '' }}</span>{% if e.headline %} — {{ e.headline }}{% endif %}
+        {% if e.link %} <a href="{{ e.link }}" target="_blank" rel="noopener">open ↗</a>{% endif %}
+        {% if e.tone %}<span class="badge badge-{{ e.tone }}">{{ e.tone }}</span>{% endif %}</td>
+      <td class="rbc-tight">{{ e.entry_date }}</td>
+      <td class="rbc-num">{{ pct(e.off_high) }}</td>
+      <td class="rbc-tight">{{ 'yes' if e.turning_up == 1 else 'no' if e.turning_up == 0 else '—' }}</td>
+      {% for h in track_horizons %}
+        <td class="rbc-num">{% if e['ret_' ~ h] is not none and e['bench_' ~ h] is not none %}{{ pct(e['ret_' ~ h] - e['bench_' ~ h]) }}{% else %}—{% endif %}</td>
+      {% endfor %}
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}<span class="rbc-note">No stocks in this group yet.</span>{% endif %}

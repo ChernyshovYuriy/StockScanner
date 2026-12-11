@@ -117,7 +117,7 @@
     <button class="rbc-btn-plain" type="submit">Fetch new digests (Gmail + folder)</button>
   </form>
 
-  {% macro pct(v, signed=True) %}{% if v is none %}—{% else %}<span class="{{ 'rbc-up' if v > 0 else 'rbc-down' if v < 0 }}">{{ '%+.1f'|format(v * 100) if signed else '%.0f'|format(v * 100) }}%</span>{% endif %}{% endmacro %}
+  {% from "_rbc_macros.html" import pct %}
 
   {% if latest and not ticker %}{% set L = latest %}
   <div class="rbc-section rbc-latest">
@@ -248,7 +248,7 @@
       <tbody>
       {% for g in track_record %}
         <tr class="rbc-track-group" title="Show the stocks in this group"
-            onclick="var d=document.getElementById('track-{{ loop.index }}'); d.hidden=!d.hidden; this.querySelector('.rbc-caret').textContent=d.hidden?'▸':'▾';">
+            onclick="toggleTrackGroup(this, {{ loop.index }})">
           <td><span class="rbc-caret">▸</span> {{ g.label }} <span class="rbc-exch">({{ g.events }})</span></td>
           {% for h in track_horizons %}{% set c = g.by_horizon[h] %}
             {% if c %}<td class="rbc-num">{{ c.n }}</td><td class="rbc-num">{{ pct(c.avg_excess) }}</td><td class="rbc-num">{{ '%.0f'|format(c.hit_rate * 100) }}%</td>
@@ -256,33 +256,30 @@
           {% endfor %}
         </tr>
         <tr id="track-{{ loop.index }}" hidden><td colspan="{{ 1 + 3 * track_horizons|length }}">
-          {% if g.members %}
-          <table class="rbc-table rbc-track-members">
-            <thead><tr><th class="rbc-tight">Ticker</th><th>Note</th><th class="rbc-tight">Entry</th>
-              <th class="rbc-num">Off 52w high</th><th class="rbc-tight">Turning up</th>
-              {% for h in track_horizons %}<th class="rbc-num">{{ h }}d vs market</th>{% endfor %}</tr></thead>
-            <tbody>
-            {% for e in g.members %}
-              <tr>
-                <td>{% if e.symbol %}<a href="{{ url_for('rbc', ticker=e.symbol) }}">{{ e.symbol }}</a><br>{% endif %}<span class="rbc-exch">{{ e.yahoo_symbol }}</span></td>
-                <td><span class="rbc-company">{{ e.company or '' }}</span>{% if e.headline %} — {{ e.headline }}{% endif %}
-                  {% if e.link %} <a href="{{ e.link }}" target="_blank" rel="noopener">open ↗</a>{% endif %}
-                  {% if e.tone %}<span class="badge badge-{{ e.tone }}">{{ e.tone }}</span>{% endif %}</td>
-                <td class="rbc-tight">{{ e.entry_date }}</td>
-                <td class="rbc-num">{{ pct(e.off_high) }}</td>
-                <td class="rbc-tight">{{ 'yes' if e.turning_up == 1 else 'no' if e.turning_up == 0 else '—' }}</td>
-                {% for h in track_horizons %}
-                  <td class="rbc-num">{% if e['ret_' ~ h] is not none and e['bench_' ~ h] is not none %}{{ pct(e['ret_' ~ h] - e['bench_' ~ h]) }}{% else %}—{% endif %}</td>
-                {% endfor %}
-              </tr>
-            {% endfor %}
-            </tbody>
-          </table>
-          {% else %}<span class="rbc-note">No stocks in this group yet.</span>{% endif %}
+          <span class="rbc-note">Loading…</span>
         </td></tr>
       {% endfor %}
       </tbody>
     </table>
+    <script>
+      // A group's stocks are fetched when it is first opened (see
+      // build_rbc_track_group): inlining every group's members made this page ~3 MB.
+      function toggleTrackGroup(row, n) {
+        var d = document.getElementById('track-' + n);
+        d.hidden = !d.hidden;
+        row.querySelector('.rbc-caret').textContent = d.hidden ? '▸' : '▾';
+        if (d.hidden || d.dataset.loaded) return;
+        d.dataset.loaded = '1';
+        var cell = d.querySelector('td');
+        fetch('{{ url_for('rbc_track_group', index=0) }}'.replace(/0$/, n))
+          .then(function (res) { if (!res.ok) throw new Error('HTTP ' + res.status); return res.text(); })
+          .then(function (html) { cell.innerHTML = html; })
+          .catch(function (err) {
+            delete d.dataset.loaded;
+            cell.innerHTML = '<span class="rbc-note">Could not load the stocks (' + err.message + '). Click the group again to retry.</span>';
+          });
+      }
+    </script>
   </div>
   {% endif %}
 
