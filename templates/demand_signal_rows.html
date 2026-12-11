@@ -1,0 +1,17 @@
+<table>
+  <thead>
+    <tr><th>Date</th><th>Source</th><th>Signal</th><th>Direction</th><th>Strength</th><th>Lag (days)</th></tr>
+  </thead>
+  <tbody>
+  {% for s in signals %}
+    <tr>
+      <td>{{ s.date }}</td>
+      <td>{{ s.source }}</td>
+      <td>{{ s.signal_type }}</td>
+      <td><span class="badge badge-{{ s.direction }}">{{ s.direction }}</span></td>
+      <td>{{ "%.2f"|format(s.strength) if s.strength is not none else "—" }}</td>
+      <td>{{ s.lag_days if s.lag_days is not none else "—" }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>

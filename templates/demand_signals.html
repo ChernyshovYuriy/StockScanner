@@ -106,25 +106,9 @@
           <td class="num" data-sort-value="{{ signals|length }}">{{ signals|length }}</td>
           <td data-sort-value="{{ signals[0].date }}">{{ signals[0].date }}</td>
         </tr>
-        <tr class="detail-row" data-group="{{ loop.index }}" hidden>
+        <tr class="detail-row" data-group="{{ loop.index }}" data-src="{{ url_for('demand_ticker', ticker=ticker) }}" hidden>
           <td colspan="8">
-            <table>
-              <thead>
-                <tr><th>Date</th><th>Source</th><th>Signal</th><th>Direction</th><th>Strength</th><th>Lag (days)</th></tr>
-              </thead>
-              <tbody>
-              {% for s in signals %}
-                <tr>
-                  <td>{{ s.date }}</td>
-                  <td>{{ s.source }}</td>
-                  <td>{{ s.signal_type }}</td>
-                  <td><span class="badge badge-{{ s.direction }}">{{ s.direction }}</span></td>
-                  <td>{{ "%.2f"|format(s.strength) if s.strength is not none else "—" }}</td>
-                  <td>{{ s.lag_days if s.lag_days is not none else "—" }}</td>
-                </tr>
-              {% endfor %}
-              </tbody>
-            </table>
+            <span style="color: var(--text-muted)">Loading…</span>
           </td>
         </tr>
       </tbody>
@@ -135,6 +119,20 @@
 {% endblock %}
 {% block scripts %}
 <script>
+  // A ticker's raw signals are fetched when its group is first opened:
+  // inlining every ticker's history made this page ~10 MB.
+  function loadSignals(detail) {
+    detail.dataset.loaded = "1";
+    const cell = detail.querySelector("td");
+    fetch(detail.dataset.src)
+      .then((res) => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.text(); })
+      .then((html) => { cell.innerHTML = html; })
+      .catch((err) => {
+        delete detail.dataset.loaded;
+        cell.textContent = `Could not load the signals (${err.message}). Close and reopen the row to retry.`;
+      });
+  }
+
   document.querySelectorAll("tr.group-toggle").forEach((row) => {
     row.addEventListener("click", (event) => {
       if (event.target.closest("a")) return;  // the ticker link still opens Yahoo
@@ -142,7 +140,10 @@
       row.setAttribute("aria-expanded", expand ? "true" : "false");
       row.querySelector(".caret").textContent = expand ? "▾" : "▸";
       document.querySelectorAll(`tr.detail-row[data-group="${row.dataset.group}"]`)
-        .forEach((detail) => { detail.hidden = !expand; });
+        .forEach((detail) => {
+          detail.hidden = !expand;
+          if (expand && !detail.dataset.loaded) loadSignals(detail);
+        });
     });
   });
 

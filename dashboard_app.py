@@ -445,6 +445,18 @@ def create_app() -> Flask:
             names=read_company_names(), error=error,
         )
 
+    @app.get("/demand/ticker/<ticker>")
+    def demand_ticker(ticker: str):
+        """One ticker's raw signals, fetched by /demand when its row is
+        opened (inlining every ticker's history made the page ~10 MB)."""
+        try:
+            signals = _read_with_retry(build_demand_signals_by_ticker).get(ticker)
+        except (sqlite3.Error, OSError):
+            return "Database temporarily unavailable — try again shortly.", 503
+        if signals is None:
+            return "No signals for this ticker.", 404
+        return render_template("demand_signal_rows.html", signals=signals)
+
     @app.get("/scanner")
     def scanner():
         """Read-only view of the Ticker Indicator Board (see

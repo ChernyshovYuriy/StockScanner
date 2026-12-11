@@ -361,10 +361,18 @@ def test_demand_page_renders_signals_grouped_by_ticker(client, monkeypatch):
 
     assert resp.status_code == 200
     assert "MU" in html
+    # The raw signals are not inlined; /demand fetches them when a row is opened.
+    assert "<th>Lag (days)</th>" not in html
+    assert 'data-src="/demand/ticker/MU"' in html
+
+    resp = client.get("/demand/ticker/MU")
+    html = resp.data.decode()
+    assert resp.status_code == 200
     assert "insider_buy" in html
     assert "call_put_skew" in html
     assert "badge-bullish" in html
     assert "badge-bearish" in html
+    assert client.get("/demand/ticker/NOPE").status_code == 404
 
 
 def test_demand_page_folds_signal_rows_under_each_summary(client, monkeypatch):
@@ -382,12 +390,11 @@ def test_demand_page_folds_signal_rows_under_each_summary(client, monkeypatch):
 
     assert html.count('class="summary-row group-toggle"') == 2
     assert html.count('<tbody class="group">') == 2
-    groups = html.split('<tbody class="group">')[1:]
-    # One Direction badge per raw signal in each group's folded sub-table.
-    assert groups[0].count('<td><span class="badge badge-') == 1
-    assert groups[1].count('<td><span class="badge badge-') == 2
-    assert html.count('<tr class="detail-row" data-group="1" hidden>') == 1
-    assert html.count('<tr class="detail-row" data-group="2" hidden>') == 1
+    assert html.count('<tr class="detail-row" data-group="1" data-src="/demand/ticker/CDE" hidden>') == 1
+    assert html.count('<tr class="detail-row" data-group="2" data-src="/demand/ticker/MU" hidden>') == 1
+    # One Direction badge per raw signal in each ticker's fetched sub-table.
+    assert client.get("/demand/ticker/CDE").data.decode().count('<td><span class="badge badge-') == 1
+    assert client.get("/demand/ticker/MU").data.decode().count('<td><span class="badge badge-') == 2
 
 
 def test_demand_summary_shows_company_name_and_severity_strip(client, monkeypatch):
