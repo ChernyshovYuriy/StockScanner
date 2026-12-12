@@ -38,7 +38,7 @@ try:
     from config import PRESS_RELEASE_ANALYSIS_MAX_BODY_CHARS as MAX_BODY_CHARS
     from config import PRESS_RELEASE_ANALYSIS_MODEL as MODEL
 except Exception:
-    MODEL = "gpt-5-mini"
+    MODEL = "gpt-5.4-mini"
     MAX_BODY_CHARS = 24000
     CATEGORIES = ("earnings", "financing", "ma_acquisition", "contract_award")
 

@@ -408,7 +408,7 @@ PRESS_RELEASE_USER_AGENT = "StockScanner-PressRelease/0.1 (chernyshov.yuriy@gmai
 # pricing/model availability at https://platform.openai.com/pricing before
 # relying on any cost estimate; this is a one-line change if a
 # cheaper/better tier appears later.
-PRESS_RELEASE_LLM_MODEL = "gpt-5-nano"
+PRESS_RELEASE_LLM_MODEL = "gpt-5.4-nano"
 
 # Truncate a release's RSS description before sending it to the LLM --
 # caps token spend per item regardless of how long a given press release
@@ -429,7 +429,7 @@ PRESS_RELEASE_BATCH_INTERVAL_MINUTES = 60
 # classifier above -- reading figures, tables and dilution terms is a
 # harder task than classifying a teaser. ~30-60 items a day; verify
 # current pricing before relying on a cost estimate.
-PRESS_RELEASE_ANALYSIS_MODEL = "gpt-5-mini"
+PRESS_RELEASE_ANALYSIS_MODEL = "gpt-5.4-mini"
 PRESS_RELEASE_ANALYSIS_CATEGORIES = ("earnings", "financing", "ma_acquisition", "contract_award")
 # Caps tokens per analysis; a full results release with its statement
 # tables is typically 10-25k characters.
@@ -498,7 +498,7 @@ RBC_GMAIL_FETCH_DAYS = 7
 # reports per call. ~100 short items a day; the mini tier because a
 # report's tone is often implicit ("Trade Upside for Market Share
 # Defense"). Verify current pricing before relying on a cost estimate.
-RBC_TAG_MODEL = "gpt-5-mini"
+RBC_TAG_MODEL = "gpt-5.4-mini"
 # The model's default ("medium") took ~2 min per 20-report batch.
 RBC_TAG_REASONING_EFFORT = "low"
 RBC_TAG_BATCH_SIZE = 20

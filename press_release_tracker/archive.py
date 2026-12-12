@@ -81,7 +81,7 @@ except Exception:
     _ROOT = Path(__file__).resolve().parent.parent
     DB_PATH = _ROOT / "data" / "press_release_archive.db"
     CACHE_PATH = _ROOT / "cache" / "press_release_archive"
-    CLASSIFY_MODEL = "gpt-5-nano"
+    CLASSIFY_MODEL = "gpt-5.4-nano"
     USER_AGENT = "StockScanner-PressRelease/0.1"
 
 SITE_URL = "https://www.globenewswire.com"

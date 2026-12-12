@@ -38,7 +38,7 @@ try:
     from config import PRESS_RELEASE_LLM_MAX_DESCRIPTION_CHARS as MAX_DESC_CHARS
     from config import PRESS_RELEASE_LLM_MODEL as MODEL
 except Exception:
-    MODEL = "gpt-5-nano"
+    MODEL = "gpt-5.4-nano"
     MAX_DESC_CHARS = 2000
 
 _SYSTEM_PROMPT = (
