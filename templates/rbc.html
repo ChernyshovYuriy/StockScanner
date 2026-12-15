@@ -130,6 +130,10 @@
       {% for a in L.alerts %}<span class="rbc-label" title="{{ a.subscription }} ({{ a.time }})">{{ a.name }} {{ a.shown if a.shown is not none else '?' }}/{{ a.total if a.total is not none else '?' }}</span> {% endfor %}
     </details>
 
+    {% if L.highlights_pending %}
+    <p class="rbc-note">Highlights for this day aren't ready yet. The evening run picks them after tagging and the price
+      refresh, usually by about 20:05 ET. Reload then.</p>
+    {% endif %}
     {% for side, title in (('bullish', 'Most bullish'), ('bearish', 'Most bearish')) %}{% set picks = L.highlights[side] %}
     {% if picks %}
     <h3 class="rbc-hl-title {{ 'rbc-up' if side == 'bullish' else 'rbc-down' }}">{{ title }}</h3>

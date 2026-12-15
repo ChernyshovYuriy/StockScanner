@@ -90,6 +90,24 @@ def day_notes(conn, day: str) -> list:
         "AND g.report_type = 'company' ORDER BY r.published_at DESC", [day]).fetchall()
 
 
+def waiting_for_inputs(conn, day: str) -> bool:
+    """True while `day` has untagged reports (the tagger) or company notes
+    whose stock isn't looked up yet (prices.py's resolve step)."""
+    untagged = conn.execute(
+        "SELECT COUNT(*) FROM reports r WHERE substr(r.digest_as_of, 1, 10) = ? AND NOT EXISTS "
+        "(SELECT 1 FROM report_tags g WHERE g.report_key = r.report_key)", [day]).fetchone()[0]
+    if untagged:
+        return True
+    unchecked = conn.execute(
+        "SELECT COUNT(*) FROM reports r JOIN report_tickers t "
+        "ON t.report_key = r.report_key AND t.position = 0 "
+        f"WHERE substr(r.digest_as_of, 1, 10) = ? AND r.{store.COMPANY_NOTE_SQL} "
+        "AND r.company IS NOT NULL AND NOT EXISTS (SELECT 1 FROM symbol_map m "
+        "WHERE m.symbol = t.symbol AND m.exchange = t.exchange AND m.company = r.company)",
+        [day]).fetchone()[0]
+    return bool(unchecked)
+
+
 def pending_days(conn, days: int = 7, redo: bool = False) -> list:
     """The newest `days` digest days that need a run: none yet, or more
     tagged, listed company notes now than when it ran. A day with
@@ -98,19 +116,7 @@ def pending_days(conn, days: int = 7, redo: bool = False) -> list:
     out = []
     for (day,) in conn.execute(
             "SELECT DISTINCT substr(as_of, 1, 10) d FROM digests ORDER BY d DESC LIMIT ?", [days]):
-        untagged = conn.execute(
-            "SELECT COUNT(*) FROM reports r WHERE substr(r.digest_as_of, 1, 10) = ? AND NOT EXISTS "
-            "(SELECT 1 FROM report_tags g WHERE g.report_key = r.report_key)", [day]).fetchone()[0]
-        if untagged:
-            continue
-        unchecked = conn.execute(
-            "SELECT COUNT(*) FROM reports r JOIN report_tickers t "
-            "ON t.report_key = r.report_key AND t.position = 0 "
-            f"WHERE substr(r.digest_as_of, 1, 10) = ? AND r.{store.COMPANY_NOTE_SQL} "
-            "AND r.company IS NOT NULL AND NOT EXISTS (SELECT 1 FROM symbol_map m "
-            "WHERE m.symbol = t.symbol AND m.exchange = t.exchange AND m.company = r.company)",
-            [day]).fetchone()[0]
-        if unchecked:
+        if waiting_for_inputs(conn, day):
             continue
         n = len(day_notes(conn, day))
         done = conn.execute("SELECT notes FROM highlight_runs WHERE day = ?", [day]).fetchone()

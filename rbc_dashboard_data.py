@@ -21,6 +21,7 @@ from pathlib import Path
 from config import RBC_CANDIDATE_DAYS, RBC_CANDIDATE_DIP_PCT, RBC_REPORTS_DB_PATH
 from rbc_reports import store
 from rbc_reports import outcomes
+from rbc_reports import highlights
 from rbc_reports.tagger import ACTIONS, REPORT_TYPES, THEMES, TONES
 
 FEED_LIMIT = 500
@@ -245,9 +246,11 @@ def _latest_digest(conn, tagged: bool) -> dict | None:
     # day's) minus what got stored -- a per-alert "missed" overstates it once
     # narrower alerts (e.g. the sector ones) cover what one alert's cap dropped.
     totals = [t for _a, _s, _sh, t in alerts if t is not None]
+    picks = _highlights(conn, day)
     return {
         "date": day, "reports": len(rows), "tones": tones,
-        "highlights": _highlights(conn, day),
+        "highlights": picks,
+        "highlights_pending": _highlights_pending(conn, day, picks),
         "missed": max(0, max(totals) - len(rows)) if totals else 0,
         "alerts": [{"time": a[11:16], "subscription": sub, "name": _alert_name(sub),
                     "shown": sh, "total": t,
@@ -255,6 +258,21 @@ def _latest_digest(conn, tagged: bool) -> dict | None:
                    for a, sub, sh, t in alerts],
         "moves": [m for m in moves if m["notes"]],
     }
+
+
+def _highlights_pending(conn, day: str, picks: dict) -> bool:
+    """True while `day` has no highlights yet but will get some: the
+    evening run hasn't picked them, and the day is still being tagged/looked
+    up or has listed company notes to pick from. A day the run did, or one
+    with no listed company notes at all (e.g. a weekend digest), is not."""
+    if picks["bullish"] or picks["bearish"]:
+        return False
+    if _has_table(conn, "highlight_runs") and conn.execute(
+            "SELECT 1 FROM highlight_runs WHERE day = ?", [day]).fetchone():
+        return False
+    if not (_has_table(conn, "report_tags") and _has_table(conn, "symbol_map")):
+        return True                         # an older DB: not tagged/looked up yet
+    return highlights.waiting_for_inputs(conn, day) or bool(highlights.day_notes(conn, day))
 
 
 def _highlights(conn, day: str) -> dict:

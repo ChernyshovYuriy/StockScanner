@@ -842,8 +842,22 @@ def _ids(lines, *companies):
     return [next(l["id"] for l in lines if l["company"].startswith(c)) for c in companies]
 
 
+def test_highlights_pending_note(db_path):
+    # Untagged: pending (the tagger hasn't run yet).
+    store.connect(db_path).close()
+    assert build_rbc_state(days=1, db_path=db_path, now=_NOW)["latest"]["highlights_pending"] is True
+    # Tagged but not looked up yet: still pending (prices.py next).
+    conn = _tagged_day(db_path)
+    assert build_rbc_state(days=1, db_path=db_path, now=_NOW)["latest"]["highlights_pending"] is True
+    # Every stock looked up, none North-American: no notes to pick -> never pending.
+    _list_all(conn, missing={"GS", "WCC"})
+    assert build_rbc_state(days=1, db_path=db_path, now=_NOW)["latest"]["highlights_pending"] is False
+
+
 def test_highlights_pick_store_and_show(db_path):
     conn = _list_all(_tagged_day(db_path))
+    # Listed notes, no run yet: pending.
+    assert build_rbc_state(days=1, db_path=db_path, now=_NOW)["latest"]["highlights_pending"] is True
 
     def answer(lines):
         gs, wcc = _ids(lines, "Goldman", "WESCO")
@@ -859,6 +873,7 @@ def test_highlights_pick_store_and_show(db_path):
     # Done -- not picked again until more notes arrive that day.
     assert highlights.run(conn, client=client)["pending"] == 0
     L = build_rbc_state(days=1, db_path=db_path, now=_NOW)["latest"]
+    assert L["highlights_pending"] is False
     assert [(h["symbol"], h["why"]) for h in L["highlights"]["bullish"]] == [("GS", "Upgrade to Outperform")]
     assert [(h["symbol"], h["why"]) for h in L["highlights"]["bearish"]] == [("WCC", "Missed on margins")]
 
