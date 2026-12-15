@@ -307,7 +307,7 @@ def _highlights(conn, day: str) -> dict:
             "time": (published or "")[11:16], "action": action, "rating": rating, "tone": tone,
             "yahoo_symbol": ys, "currency": cur, "close": close, "as_of": as_of,
             "pct_off_high": off_high, "range_pos": range_pos, "ret_20d": ret20,
-            "above_sma50": bool(above50), "turning_up": bool(turning),
+            "above_sma50": _flag(above50), "turning_up": _flag(turning),
             "since_note": (close / base - 1) if close and base else None,
         })
     return out
@@ -360,6 +360,12 @@ def build_rbc_track_group(index: int, db_path=RBC_REPORTS_DB_PATH) -> dict:
     return {"group": group, "track_horizons": outcomes.HORIZONS}
 
 
+def _flag(v):
+    """A stored 0/1 as a bool; None (a new listing's short-history price
+    context, see prices.price_context) stays None."""
+    return None if v is None else bool(v)
+
+
 def _has_table(conn, name: str) -> bool:
     return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
                         (name,)).fetchone() is not None
@@ -404,7 +410,7 @@ def _candidates(conn, now, show_all: bool) -> dict:
             "date": published[:10], "company": company, "headline": headline, "link": link,
             "tone": tone, "action": action, "rating": rating, "notes": 1, "close": close,
             "as_of": as_of, "pct_off_high": off_high, "range_pos": range_pos, "ret_20d": ret20,
-            "above_sma50": bool(above50), "turning_up": bool(turning),
+            "above_sma50": _flag(above50), "turning_up": _flag(turning),
             "since_note": (close / base - 1) if close and base else None,
         }
     priced = [c for c in by_symbol.values() if c["close"] is not None]

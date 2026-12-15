@@ -505,6 +505,25 @@ def test_rbc_page_shows_candidates(client, monkeypatch, tmp_path):
     assert b"off 52-week high" in resp.data
 
 
+def test_rbc_page_shows_new_listing_context(client, monkeypatch, tmp_path):
+    import rbc_dashboard_data
+    from test_rbc_reports import _priced_db
+    path = _rbc_db(tmp_path)
+    conn = _priced_db(path)
+    from rbc_reports import store as rbc_store
+    rbc_store.save_price_context(conn, {"WCC": {
+        "as_of": "2026-10-29", "close": 70.0, "high_52w": 100.0, "low_52w": 60.0, "pct_off_high": -0.3,
+        "range_pos": 0.25, "ret_20d": None, "above_sma50": None, "turning_up": None}}, "2026-10-29T19:40")
+    conn.close()
+    monkeypatch.setattr("dashboard_app.build_rbc_state", lambda **kw: rbc_dashboard_data.build_rbc_state(
+        db_path=path, now=__import__("datetime").datetime(2026, 10, 29, 20, 0), **kw))
+    resp = client.get("/rbc?days=all")
+    assert resp.status_code == 200
+    assert b"new listing" in resp.data and b"below 50d" not in resp.data and b"-30.0%" in resp.data
+    resp = client.get("/rbc?ticker=WCC")
+    assert b"off its high since listing" in resp.data and b"52-week" not in resp.data.split(b"rbc-price", 1)[1][:400]
+
+
 def test_rbc_page_shows_track_record(client, monkeypatch, tmp_path):
     import rbc_dashboard_data
     from test_rbc_reports import _priced_db

@@ -595,6 +595,19 @@ def test_price_context_dip_and_turning_up():
     assert prices.price_context(_bars([10.0] * 30)) is None
 
 
+def test_price_context_partial_for_new_listings():
+    # 17 sessions since listing: off-high and range since listing, no 20-day
+    # return or trend yet; the default (outcomes.py's entry state) stays None.
+    closes = [100 + i for i in range(10)] + [105 - i for i in range(7)]
+    assert prices.price_context(_bars(closes)) is None
+    ctx = prices.price_context(_bars(closes), partial=True)
+    assert ctx["close"] == 99 and ctx["high_52w"] == 109 and ctx["low_52w"] == 99
+    assert ctx["pct_off_high"] == round(99 / 109 - 1, 4) and ctx["range_pos"] == 0
+    assert ctx["ret_20d"] is None and ctx["above_sma50"] is None and ctx["turning_up"] is None
+    assert prices.price_context(_bars([100.0 + i for i in range(30)]), partial=True)["ret_20d"] == round(129 / 109 - 1, 4)
+    assert prices.price_context(_bars([10.0]), partial=True) is None
+
+
 def test_base_close_uses_last_close_before_publication():
     df = _bars([1.0, 2.0, 3.0], end="2026-10-29")          # 27th, 28th, 29th
     assert prices.base_close(df, "2026-10-29T18:24") == ("2026-10-29", 3.0)
@@ -706,6 +719,17 @@ def test_state_candidates(db_path):
     assert [c["symbol"] for c in s["candidates"]] == ["WCC"]   # GS: an upgrade, but neutral tone
     t = build_rbc_state(ticker="WCC", db_path=db_path, now=_NOW)
     assert t["ticker_price"]["pct_off_high"] == -0.3
+
+    # A new listing's short-history context: trend flags stay None (shown
+    # as "new listing"), not False ("below 50d").
+    conn = store.connect(db_path)
+    store.save_price_context(conn, {
+        "WCC": {"as_of": "2026-10-29", "close": 70.0, "high_52w": 100.0, "low_52w": 60.0,
+                "pct_off_high": -0.3, "range_pos": 0.25, "ret_20d": None, "above_sma50": None,
+                "turning_up": None}}, "2026-10-29T19:41")
+    conn.close()
+    wcc = build_rbc_state(days=7, db_path=db_path, now=_NOW)["candidates"][0]
+    assert wcc["above_sma50"] is None and wcc["turning_up"] is None
 
 
 def test_same_symbol_for_two_companies_maps_separately(tmp_path):

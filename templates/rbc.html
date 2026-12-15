@@ -160,7 +160,7 @@
           <td class="rbc-num">{{ pct(h.range_pos, signed=False) }}</td>
           <td class="rbc-num">{{ pct(h.ret_20d) }}</td>
           <td class="rbc-num">{{ pct(h.since_note) }}</td>
-          <td>{% if h.turning_up %}<span class="badge badge-bullish">turning up</span>{% elif not h.above_sma50 %}<span class="badge badge-bearish">below 50d</span>{% else %}<span class="badge badge-neutral">above 50d</span>{% endif %}</td>
+          <td>{% if h.turning_up %}<span class="badge badge-bullish">turning up</span>{% elif h.above_sma50 is none %}<span class="badge badge-neutral" title="Fewer than 60 sessions of prices: the off-high and range figures are since listing, and the 50-day trend isn't known yet">new listing</span>{% elif not h.above_sma50 %}<span class="badge badge-bearish">below 50d</span>{% else %}<span class="badge badge-neutral">above 50d</span>{% endif %}</td>
           {% else %}
           <td class="rbc-num rbc-exch" colspan="6">{{ 'no price yet' if h.yahoo_symbol else 'no price (no North-American listing, or not looked up yet)' }}</td>
           {% endif %}
@@ -226,7 +226,7 @@
           <td class="rbc-num">{{ pct(c.range_pos, signed=False) }}</td>
           <td class="rbc-num">{{ pct(c.ret_20d) }}</td>
           <td class="rbc-num">{{ pct(c.since_note) }}</td>
-          <td>{% if c.turning_up %}<span class="badge badge-bullish">turning up</span>{% elif not c.above_sma50 %}<span class="badge badge-bearish">below 50d</span>{% else %}<span class="badge badge-neutral">above 50d</span>{% endif %}</td>
+          <td>{% if c.turning_up %}<span class="badge badge-bullish">turning up</span>{% elif c.above_sma50 is none %}<span class="badge badge-neutral" title="Fewer than 60 sessions of prices: the off-high and range figures are since listing, and the 50-day trend isn't known yet">new listing</span>{% elif not c.above_sma50 %}<span class="badge badge-bearish">below 50d</span>{% else %}<span class="badge badge-neutral">above 50d</span>{% endif %}</td>
         </tr>
       {% endfor %}
       </tbody>
@@ -321,9 +321,11 @@
     </h2>
     {% if ticker_price %}{% set p = ticker_price %}
     <p class="rbc-price"><b>{{ p.yahoo_symbol }}</b> {{ '%.2f'|format(p.close) }} {{ p.currency or '' }} ({{ p.as_of }}) ·
-      {{ pct(p.pct_off_high) }} off 52-week high · {{ pct(p.range_pos, signed=False) }} of 52-week range ·
+      {% if p.above_sma50 is none %}{{ pct(p.pct_off_high) }} off its high since listing · {{ pct(p.range_pos, signed=False) }} of its range since listing ·
+      20 days {{ pct(p.ret_20d) }} · new listing: too few sessions for the 50-day trend</p>
+      {% else %}{{ pct(p.pct_off_high) }} off 52-week high · {{ pct(p.range_pos, signed=False) }} of 52-week range ·
       20 days {{ pct(p.ret_20d) }} ·
-      {% if p.turning_up %}turning up{% elif p.above_sma50 %}above 50-day average{% else %}below 50-day average{% endif %}</p>
+      {% if p.turning_up %}turning up{% elif p.above_sma50 %}above 50-day average{% else %}below 50-day average{% endif %}</p>{% endif %}
     {% endif %}
     {% if not feed_shown %}
       <p class="rbc-note"><a class="rbc-btn-plain" href="{{ url_for('rbc', **dict(request.args.to_dict(), feed=1)) }}#rbc-feed">Show reports</a>

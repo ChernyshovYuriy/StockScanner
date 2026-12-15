@@ -207,15 +207,31 @@ def recheck_symbols(conn, before: str, info_fn=None, pacer=None, commit_every: i
     return result
 
 
-def price_context(df, as_of=None) -> dict | None:
+def price_context(df, as_of=None, partial: bool = False) -> dict | None:
     """Context from daily bars (Close column, date index, oldest first).
     None with fewer than 60 bars -- too little for a 50-day SMA and a
-    meaningful 52-week range."""
+    meaningful 52-week range -- unless `partial` (the tab's view of a new
+    listing): then, from 2 bars, the high/low/range since listing, the
+    20-day return once there are 21 bars, and above_sma50/turning_up None,
+    which is how the dashboard tells a short-history row apart."""
     closes = df["Close"].dropna()
     if as_of is not None:
         closes = closes[closes.index <= as_of]
     if len(closes) < 60:
-        return None
+        if not partial or len(closes) < 2:
+            return None
+        close, hi, lo = float(closes.iloc[-1]), float(closes.max()), float(closes.min())
+        return {
+            "as_of": closes.index[-1].strftime("%Y-%m-%d"),
+            "close": round(close, 4),
+            "high_52w": round(hi, 4),
+            "low_52w": round(lo, 4),
+            "pct_off_high": round(close / hi - 1, 4) if hi else None,
+            "range_pos": round((close - lo) / (hi - lo), 4) if hi > lo else None,
+            "ret_20d": round(close / float(closes.iloc[-21]) - 1, 4) if len(closes) >= 21 else None,
+            "above_sma50": None,
+            "turning_up": None,
+        }
     last_date = closes.index[-1]
     year = closes[closes.index > last_date - timedelta(days=365)]
     close, hi, lo = float(closes.iloc[-1]), float(year.max()), float(year.min())
@@ -308,7 +324,7 @@ def sync_prices(conn, now: datetime | None = None, sync_fn=None, load_fn=None,
         df = bars.get(ys)
         if df is None or df.empty:
             continue
-        ctx = price_context(df)
+        ctx = price_context(df, partial=True)
         if ctx:
             contexts[ys] = ctx
     for key, ys, published in notes:
