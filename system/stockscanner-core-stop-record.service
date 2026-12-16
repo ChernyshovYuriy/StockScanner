@@ -1,0 +1,19 @@
+[Unit]
+Description=StockScanner core sleeve side-by-side stop record (every 15 minutes; reads positions, sells nothing)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=pi
+WorkingDirectory=/home/pi/dev/stock-scanner
+ExecStart=/usr/bin/python3 core_stop_record.py
+Nice=15
+MemoryMax=300M
+OOMScoreAdjust=800
+TimeoutStartSec=600
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

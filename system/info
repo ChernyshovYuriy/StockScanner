@@ -148,3 +148,9 @@ journalctl -u stockscanner-minervini.service -n 100 --no-pager
 # Weekdays hourly 10:00-15:00; one batched Yahoo snapshot; each event once per setup; quiet hours send nothing.
 sudo systemctl enable --now stockscanner-minervini-watch.timer
 journalctl -u stockscanner-minervini-watch.service -n 100 --no-pager
+
+# Core stop record — what a "sell at the buy price after +2%" rule would have done, beside the live exits (sells nothing).
+# Weekdays every 15 minutes 10:00-15:45; one batched Yahoo snapshot; own DB, data/core_stop_record.db.
+sudo systemctl enable --now stockscanner-core-stop-record.timer
+journalctl -u stockscanner-core-stop-record.service -n 100 --no-pager
+python3 core_stop_record.py --report

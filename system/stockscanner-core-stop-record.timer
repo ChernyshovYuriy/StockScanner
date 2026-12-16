@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the StockScanner core stop record every 15 minutes 10:00-15:45 on weekdays (it does nothing when the TSX is closed)
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 10..15:00/15
+Persistent=false
+Unit=stockscanner-core-stop-record.service
+
+[Install]
+WantedBy=timers.target
