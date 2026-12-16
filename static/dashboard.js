@@ -168,6 +168,17 @@ document.addEventListener("click", (event) => {
     });
 });
 
+// Click a row of a table.selectable to highlight it, click it again to clear
+// (same behaviour as the Minervini/Breakouts tabs). Delegated, so it also
+// covers the table swapped in with the live prices below.
+document.addEventListener("click", (event) => {
+  const tr = event.target.closest("table.selectable tbody tr");
+  if (!tr || event.target.closest("button")) return; // the Sell button only sells
+  const select = event.target.closest("a") || !tr.classList.contains("row-selected"); // the Yahoo link opens its tab and selects the row
+  tr.closest("table").querySelectorAll("tr.row-selected").forEach((other) => other.classList.remove("row-selected"));
+  if (select) tr.classList.add("row-selected");
+});
+
 // Position tabs (Monitor, Momentum, Macro, Kangaroo) render first without
 // live prices (#live-section holds a "Loading live prices…" placeholder), so
 // the page opens at once instead of waiting on Yahoo. Fetch the full render

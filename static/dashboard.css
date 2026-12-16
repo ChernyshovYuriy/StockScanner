@@ -227,3 +227,7 @@ thead th:first-child { text-align: left; }
 
 /* Placeholder while a position tab fetches its live prices (dashboard.js). */
 .live-loading { color: var(--text-muted); font-style: italic; }
+
+/* Click a row to highlight it (dashboard.js), same look as the Minervini tab. */
+table.selectable tbody tr { cursor: pointer; }
+table.selectable tbody tr.row-selected td { background: rgba(47, 85, 212, 0.08); }
