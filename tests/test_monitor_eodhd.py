@@ -648,7 +648,7 @@ def test_parking_disabled_or_unpriced(monkeypatch):
     monkeypatch.setattr(pm, "IDLE_CASH_PARK_TICKER", None)
     assert pm.park_idle_cash([], dry_run=False) == 0
     monkeypatch.setattr(pm, "IDLE_CASH_PARK_TICKER", XIU)
-    monkeypatch.setattr(pm, "fetch_intraday_snapshot", lambda t: None)
+    monkeypatch.setattr(pm.DEFAULT_PROVIDER, "get_execution_snapshot", lambda t: None)
     assert pm.park_idle_cash([], dry_run=False) == 0
 
 
