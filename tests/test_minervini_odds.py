@@ -163,7 +163,7 @@ def test_the_email_carries_the_odds(tmp_path, clock, monkeypatch):
     mail = Mail()
     go(tmp_path, mail)
     body = mail.sent[0][1]
-    assert "ODDS" in body and "within  5 sessions: +2% 48% (30%)" in body and "+10% 40% (30%)" in body
+    assert "ODDS" in body and "entry +  5 sessions: +2% 48% (30%)" in body and "+10% 40% (30%)" in body
     assert "100 past setups" in body
 
 

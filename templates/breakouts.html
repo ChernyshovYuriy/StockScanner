@@ -96,9 +96,9 @@
     Each odds number is the share of past breakouts like this one (every eligible breakout since 2011 on Canadian names, including companies that later
     stopped trading) that touched the gain before the Last Full Day low, counting the entry session and the next 5 or 10. A day that touched both counts
     as the loss point. Breakouts are compared by volatility (20-day average range, in thirds), the strongest trait to pass the selection rule on all eight
-    outcomes, tested year by year. Sector also passed, with smaller gains (its history partly uses later sector classifications); market trend and the
-    stock's rising 200-day average failed the rule. "Similar stocks" are 20 stocks of the same day and volatility, bought at the next
-    open with a loss point as far below. The odds are what happened, not a forecast of a gain after costs: a gain touched intraday may not be sold there.
+    outcomes, tested year by year. Sector also passed on seven of them, with smaller gains; market trend and the
+    stock's rising 200-day average failed the rule. "Similar stocks" are the 20 of the same day closest in volatility to each breakout, bought at the next
+    open with a loss point as far below, averaged per breakout. The trait was chosen and calibrated on the same years; the live record below is the independent check. The odds are what happened, not a forecast of a gain after costs: a gain touched intraday may not be sold there.
   </p>
   <div class="table-wrap">
   <table class="bo-odds-table">
@@ -106,13 +106,13 @@
       <th title="Out-of-sample: predicted odds in five groups → how often it happened">Calibration (said → happened)</th></tr></thead>
     <tbody>
       {% for o in odds_info.rows %}
-      <tr><td>+{{ o.gain }}% within {{ o.window }} sessions</td><td>{{ '%.0f%%' | format(o.p * 100) }}</td>
+      <tr><td>+{{ o.gain }}%, entry session + {{ o.window }}</td><td>{{ '%.0f%%' | format(o.p * 100) }}</td>
         <td>{{ '%.0f%%' | format(o.peer_p * 100) if o.peer_p is not none else '—' }}</td><td>{{ '{:,}'.format(o.n) }}</td><td>{{ o.calibration }}</td></tr>
       {% endfor %}
     </tbody>
   </table>
   </div>
-  <p class="stat">Live record of the odds shown here (stored the evening a breakout is found, scored once known):
+  <p class="stat">Live record of the odds shown here (stored the evening a breakout is found, scored once known; it can span more than one version of the model):
     {% if odds_info.forward %}{% for f in odds_info.forward %}+{{ f.gain }}%/{{ f.window }}: said {{ '%.0f%%' | format(f.predicted * 100) }}, happened {{ '%.0f%%' | format(f.happened * 100) }} (n={{ f.n }}){% if not loop.last %}; {% endif %}{% endfor %}
     {% else %}none scored yet.{% endif %}
     Model built {{ odds_info.built_at }}.</p>

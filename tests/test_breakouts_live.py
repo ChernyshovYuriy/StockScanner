@@ -287,6 +287,32 @@ def test_dry_run_writes_and_sends_nothing(tmp_path, capsys):
     conn.close()
 
 
+def test_a_dry_run_creates_and_changes_no_file(tmp_path):
+    y = Yahoo({"A.TO": bars(breakout())})
+    there = tmp_path / "new" / "b.db"
+    assert live.auto(True, there, y, list, Mail(), pacer(), ["A.TO"], tmp_path / "bars.pkl") == 0
+    assert list(tmp_path.glob("new*")) == [] and not (tmp_path / "bars.pkl").exists()
+    conn = live.connect(tmp_path / "b.db")                            # an older database: without the newer tables
+    live.save(conn, CAL[-2].date(), [], {"A.TO": 5e6}, datetime(2026, 11, 24, 18))
+    conn.executescript("DROP TABLE progress; DROP TABLE counted; DROP TABLE steps;")
+    conn.close()
+    before = (tmp_path / "b.db").read_bytes()
+    assert go(tmp_path, y, Mail(), dry=True) == 0 and (tmp_path / "b.db").read_bytes() == before
+
+
+def test_one_real_run_at_a_time(tmp_path, monkeypatch, capsys):
+    import concurrent_utils
+    monkeypatch.setattr(concurrent_utils, "LOCKS_PATH", tmp_path)
+    ran = []
+    monkeypatch.setattr(live, "auto", lambda dry_run=False: ran.append(dry_run) or 2)
+    _, lock = live.acquire_lock("breakouts")
+    assert live.main(["auto"]) == 0 and ran == [] and "another breakout scan is running" in capsys.readouterr().out
+    assert live.main(["auto", "--dry-run"]) == 2 and ran == [True]           # a dry run needs no lock
+    lock.close()
+    assert live.main(["auto"]) == 2 and ran == [True, False]
+    assert live.main(["auto"]) == 2                                                    # the lock was let go
+
+
 def test_garbage_bars_are_dropped():
     d = bars(quiet())
     d.iloc[-3, 3] = np.nan

@@ -104,12 +104,13 @@ def read_odds(conn: sqlite3.Connection) -> Dict:
 
 
 def odds_cells(o: Optional[Dict], noun: str = "setups") -> Optional[Dict]:
-    """{window: [(gain %, p, peer_p, tooltip)]} plus the basis words, or None when the setup has no odds."""
+    """{"cells": {window: [(gain %, p, peer_p, tooltip)]}}, or None when the setup has no odds."""
     if not o:
         return None
-    first = next(iter(o.values()))
-    grp = first.get("grp")
-    basis = f"{first['n']:,} past {noun}" + (f" of {grp} {first['feature']}" if first.get("feature") and grp not in (None, "all") else "")
+    def basis(c: Dict) -> str:
+        grp = c.get("grp")
+        return f"{c['n']:,} past {noun}" + (f" of {grp} {c['feature']}" if c.get("feature") and grp not in (None, "all") else "")
+
     cells = {}
     for h in WINDOWS:
         cells[h] = []
@@ -119,8 +120,8 @@ def odds_cells(o: Optional[Dict], noun: str = "setups") -> Optional[Dict]:
                 continue
             peer = f"; similar stocks the same day {c['peer_p']:.0%}" if c.get("peer_p") is not None else ""
             span = f" ({c['lo']:.0%}-{c['hi']:.0%})" if c.get("lo") is not None else ""
-            cells[h].append((g, c["p"], c.get("peer_p"), f"+{g}% within {h} sessions, before the loss point: {c['p']:.0%}{span}, {basis}{peer}"))
-    return {"cells": cells, "basis": basis}
+            cells[h].append((g, c["p"], c.get("peer_p"), f"+{g}% in the entry session or the next {h}, before the loss point: {c['p']:.0%}{span}, {basis(c)}{peer}"))
+    return {"cells": cells}
 
 
 def forward_record(conn: sqlite3.Connection) -> List[Dict]:

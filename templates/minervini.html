@@ -107,7 +107,7 @@
       <th title="Out-of-sample: predicted odds in five groups → how often it happened">Calibration (said → happened)</th></tr></thead>
     <tbody>
       {% for o in odds_info.rows %}
-      <tr><td>+{{ o.gain }}% within {{ o.window }} sessions</td><td>{{ '%.0f%%' | format(o.p * 100) }}</td>
+      <tr><td>+{{ o.gain }}%, entry session + {{ o.window }}</td><td>{{ '%.0f%%' | format(o.p * 100) }}</td>
         <td>{{ '%.0f%%' | format(o.peer_p * 100) if o.peer_p is not none else '—' }}</td><td>{{ '{:,}'.format(o.n) }}</td><td>{{ o.calibration }}</td></tr>
       {% endfor %}
     </tbody>

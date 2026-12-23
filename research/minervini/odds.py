@@ -163,7 +163,8 @@ def wilson(hits: float, n: int) -> Tuple[Optional[float], Optional[float]]:
     return max(0.0, c - w), min(1.0, c + w)
 
 
-def predict(feature: Optional[str], train: pd.DataFrame, test: pd.DataFrame, col: str) -> np.ndarray:
+def predict(feature: Optional[str], train: pd.DataFrame, test: pd.DataFrame, col: str, unknown_plain: bool = False) -> np.ndarray:
+    """unknown_plain: a case without the feature's value gets the plain rate, as odds_for() gives it."""
     tr = train.dropna(subset=[col])
     base = tr[col].mean()
     if feature is None:
@@ -172,18 +173,22 @@ def predict(feature: Optional[str], train: pd.DataFrame, test: pd.DataFrame, col
     g = _groups(feature, spec, tr)
     stats = tr.groupby(g)[col].agg(["sum", "count"])
     gt = _groups(feature, spec, test)
-    return np.array([shrunk(*stats.loc[x], base) if x in stats.index else base for x in gt])
+    return np.array([shrunk(*stats.loc[x], base) if x in stats.index and not (unknown_plain and x == "unknown") else base for x in gt])
 
 
 # ── Selection (walk-forward), calibration, the final model ───────────────────
 
-def walk_forward(setups: pd.DataFrame, col: str, features: Iterable[str] = FEATURES) -> Dict:
-    """Per feature: out-of-sample Brier gain over the plain rate, total and per test year; plus the predictions."""
+def walk_forward(setups: pd.DataFrame, col: str, features: Iterable[str] = FEATURES, unknown_plain: bool = False) -> Dict:
+    """Per feature: out-of-sample Brier gain over the plain rate, total and per test year; plus the predictions. With a
+    `known_by` column (the last session of a case's window) a year trains only on cases whose window was over before it."""
     features = tuple(features)
     res = {f: {"gain": 0.0, "years_better": 0, "years": 0} for f in features}
     preds: Dict[Optional[str], List[Tuple[float, float]]] = {f: [] for f in (None, *features)}
     for y in TEST_YEARS:
-        train, test = setups[setups.year < y].dropna(subset=[col]), setups[setups.year == y].dropna(subset=[col])
+        past = setups.year < y
+        if "known_by" in setups:
+            past &= setups.known_by.fillna("9999") < f"{y}-01-01"
+        train, test = setups[past].dropna(subset=[col]), setups[setups.year == y].dropna(subset=[col])
         if len(test) == 0 or len(train) == 0:
             continue
         actual = test[col].to_numpy(float)
@@ -191,7 +196,7 @@ def walk_forward(setups: pd.DataFrame, col: str, features: Iterable[str] = FEATU
         preds[None] += list(zip(p0, actual))
         b0 = np.mean((p0 - actual) ** 2)
         for f in features:
-            pf = predict(f, train, test, col)
+            pf = predict(f, train, test, col, unknown_plain)
             preds[f] += list(zip(pf, actual))
             gain = (b0 - np.mean((pf - actual) ** 2)) * len(test)
             res[f]["gain"] += gain
@@ -218,26 +223,34 @@ def calibration(pairs: List[Tuple[float, float]], groups: int = 5) -> List[Dict]
     return out
 
 
-def fit(setups: pd.DataFrame, peers: pd.DataFrame, col: str, feature: Optional[str]) -> Dict:
+def fit(setups: pd.DataFrame, peers: pd.DataFrame, col: str, feature: Optional[str], matched: bool = False) -> Dict:
+    """matched: the peers' rate is that of the group's own setups' peers, averaged per setup and then over the setups
+    (instead of all peers that fall in the group themselves)."""
     s = setups.dropna(subset=[col])
     p = peers.dropna(subset=[col])
     base = float(s[col].mean())
     peer_base = float(p[col].mean()) if len(p) else None
     spec = spec_for(feature, s)
     gs = _groups(feature, spec, s)
-    gp = _groups(feature if feature != "fill" else None, spec, p) if len(p) else pd.Series(dtype=object)
+    gp = _groups(feature if feature != "fill" else None, spec, p) if len(p) and not matched else pd.Series(dtype=object)
+    if matched:                                            # one row per setup with peers: their mean and number
+        own = p.groupby(["ticker", "signal"])[col].agg(["mean", "count"]).reindex(pd.MultiIndex.from_frame(s[["ticker", "signal"]])).set_index(s.index)
+        peer_base = float(own["mean"].mean()) if own["mean"].notna().any() else None
     groups = {}
     for g, part in s.groupby(gs):
         if g == "unknown":                                 # no feature value: odds_for() gives the plain rate
             continue
         hits, n = float(part[col].sum()), int(len(part))
-        pp = p[gp == g] if feature != "fill" else p
+        pp = p.iloc[:0] if matched else p[gp == g] if feature != "fill" else p
         lo, hi = wilson(hits, n)
         groups[g] = {"n": n, "hits": int(hits), "p": shrunk(hits, n, base), "raw": hits / n, "lo": lo, "hi": hi,
                      "peer_n": int(len(pp)), "peer_p": float(pp[col].mean()) if len(pp) else None}
+        if matched:
+            mine = own.loc[part.index].dropna()
+            groups[g].update(peer_n=int(mine["count"].sum()), peer_p=float(mine["mean"].mean()) if len(mine) else None)
     lo, hi = wilson(float(s[col].sum()), len(s))
     return {"feature": feature, "spec": spec, "groups": groups,
-            "all": {"n": int(len(s)), "p": base, "lo": lo, "hi": hi, "peer_n": int(len(p)), "peer_p": peer_base}}
+            "all": {"n": int(len(s)), "p": base, "lo": lo, "hi": hi, "peer_n": int(own["count"].sum()) if matched else int(len(p)), "peer_p": peer_base}}
 
 
 def build(path: Path = record.HISTORY_DB, out: Path = MODEL) -> Dict:
@@ -367,17 +380,20 @@ GROUP_WORDS = {"volatility": "volatility", "market": "market", "sector": "sector
 
 def basis(o: Dict[str, Dict]) -> str:
     """'683 past setups of high volatility' -- what one setup's odds rest on."""
-    first = next(iter(o.values()))
-    if not first.get("feature") or first.get("grp") in (None, "all"):
-        return f"{first['n']:,} past setups"
-    return f"{first['n']:,} past setups of {first['grp']} {GROUP_WORDS.get(first['feature'], first['feature'])}"
+    ns = [r["n"] for r in o.values()]
+    n = f"{min(ns):,}" + (f"-{max(ns):,}" if max(ns) > min(ns) else "") + " past setups"
+    groups = {(r["feature"], r["grp"]) if r.get("feature") and r.get("grp") not in (None, "all") else None for r in o.values()}
+    if len(groups) > 1:
+        return f"{n}, groups differ by outcome"
+    only = groups.pop()
+    return f"{n} of {only[1]} {GROUP_WORDS.get(only[0], only[0])}" if only else n
 
 
 def email_lines(o: Dict[str, Dict], lead: str = "if bought") -> List[str]:
-    lines = [f"  ODDS         {lead}, the gain is reached before the loss point ({basis(o)}; similar stocks in brackets):"]
+    lines = [f"  ODDS         {lead}, the gain is reached before the loss point, in the entry session or the next 5 / 10 ({basis(o)}; similar stocks in brackets):"]
     for h in WINDOWS:
         cells = [o.get(key(g, h)) for g in GAINS]
-        lines.append(f"               within {h:>2} sessions: " + "  ".join(
+        lines.append(f"               entry + {h:>2} sessions: " + "  ".join(
             f"+{round(g * 100)}% {c['p']:.0%}" + (f" ({c['peer_p']:.0%})" if c.get("peer_p") is not None else "")
             for g, c in zip(GAINS, cells) if c))
     return lines

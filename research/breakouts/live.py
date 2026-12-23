@@ -23,6 +23,7 @@ from typing import Callable, Dict, List, Optional, Set, Tuple
 import numpy as np
 import pandas as pd
 
+from concurrent_utils import acquire_lock
 from config import MOMENTUM_RAW_TICKERS_URL
 from market_data import LiveDataProvider
 from research.breakouts.backtest import MIN_DOLLAR, MIN_HISTORY, MIN_PRICE, XIU
@@ -66,10 +67,7 @@ class NotNow(RuntimeError):
 
 # ── State ────────────────────────────────────────────────────────────────────
 
-def connect(path: Path = DB) -> sqlite3.Connection:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path))
-    conn.executescript("""
+SCHEMA = """
         CREATE TABLE IF NOT EXISTS names (ticker TEXT PRIMARY KEY, dollar REAL, seen TEXT, tried TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS breakouts (ticker TEXT NOT NULL, date TEXT NOT NULL, rising INTEGER, slope200 REAL, close REAL,
             line REAL, confirm REAL, tests INTEGER, bars INTEGER, depth REAL, lfd_low REAL, target REAL, vol_x REAL, day_ret REAL,
@@ -78,7 +76,26 @@ def connect(path: Path = DB) -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS steps (session TEXT NOT NULL, step TEXT NOT NULL, done_at TEXT NOT NULL, PRIMARY KEY (session, step));
         CREATE TABLE IF NOT EXISTS progress (ticker TEXT PRIMARY KEY, complete_to TEXT NOT NULL, last_hole TEXT);
         CREATE TABLE IF NOT EXISTS counted (ticker TEXT PRIMARY KEY, session TEXT NOT NULL);
-    """)
+    """
+
+
+def connect(path: Path = DB) -> sqlite3.Connection:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path))
+    conn.executescript(SCHEMA)
+    return conn
+
+
+def memory_copy(path: Path) -> sqlite3.Connection:
+    """The database as it is, in memory: a dry run leaves nothing behind."""
+    conn = sqlite3.connect(":memory:")
+    if path.exists():
+        disk = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            disk.backup(conn)
+        finally:
+            disk.close()
+    conn.executescript(SCHEMA)                               # after the copy, which replaces everything
     return conn
 
 
@@ -398,7 +415,7 @@ def after_scan(conn: sqlite3.Connection, session: date, bars: Dict[str, pd.DataF
             raise RuntimeError(f"{bodds.MODEL.name} cannot be read")
         known = scored_sessions(conn, bars, session)
         with conn:
-            print(f"odds: {bodds.issue(conn, session.isoformat(), bars[XIU], model)} breakouts given odds, {bodds.score(conn, bars, known)} outcomes scored")
+            print(f"odds: {bodds.issue(conn, session.isoformat(), bars[XIU], model, now=market_now())} breakouts given odds, {bodds.score(conn, bars, known)} outcomes scored")
             step(conn, session, "odds")
 
     def follow_step():
@@ -450,12 +467,13 @@ def auto(dry_run: bool = False, path: Path = DB, fetch: Fetch = yahoo, full: Cal
          send: Optional[Callable[[str, str], bool]] = None, pacer: Optional[Pacer] = None, seed: Optional[List[str]] = None,
          bars_path: Path = BARS) -> int:
     """Scans the last finished session if that has not been done, then emails every
-    breakout not emailed yet. A failure is emailed and left for the next scheduled try."""
+    breakout not emailed yet. A failure is emailed and left for the next scheduled try. (A crash between sending an
+    email and marking it sent repeats that email.)"""
     if send is None:
         from send_report import send_text_email as send
     session = session_at(market_now())
     failed: List[str] = []
-    conn = connect(path)
+    conn = memory_copy(path) if dry_run else connect(path)
     try:
         done = finished(conn)
         if session.isoformat() in done and not dry_run:
@@ -509,7 +527,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args(argv)
     if a.action == "auto":
-        return auto(a.dry_run)
+        if a.dry_run:
+            return auto(True)
+        try:                                                 # one run at a time: two would both send the same email
+            _, lock = acquire_lock("breakouts")
+        except BlockingIOError:
+            print("another breakout scan is running")
+            return 0
+        try:
+            return auto()
+        finally:
+            lock.close()
     conn = connect()
     try:
         rows = pd.read_sql("SELECT date, ticker, rising, close, line, lfd_low, target, previous FROM breakouts ORDER BY date DESC, ticker", conn)

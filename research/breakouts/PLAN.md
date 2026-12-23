@@ -202,3 +202,13 @@ late is searched for up to 5 sessions (found late, `late` odds); without its bre
 day instead, and the late bar then adds a second record. Follow-up and scoring stop at a session the name lacks (status `gap`) and wait for it. After a
 split the loss point is multiplied by the change of the breakout day's close if a low of the pattern moved alike, else `restated`, not scored. Bars
 file, odds and follow-up are retried (`steps`). The odds model's history still uses the next available bar.
+
+**2026-12-23: odds model corrected (review findings 5, 11, 12; rules agreed before the new numbers).** Missing sessions as live, year-end purge,
+sectors as known then, unknown values tested as deployed, similar stocks averaged per breakout. 6,867 detections: 6,842 traded, 8 opened at or under the
+loss point, 17 without a genuine entry or a full window (25-71 undecided per outcome). Volatility again chosen on all eight; sector passes seven (was eight, helped
+by later classifications); market trend and the rising average none. Rates before -> after, breakouts (similar stocks), entry session + 5:
++2% 59.9 (57.0) -> 60.0 (57.1), +3% 45.3 (42.2) -> 45.4 (42.3), +5% 26.8 (23.8) -> 26.8 (23.8), +10% 8.3 (7.1) -> 8.2 (7.1); + 10: 68.9 (67.4) -> 69.0 (67.5),
+56.1 (54.7) -> 56.2 (54.8), 37.4 (35.9) -> 37.6 (36.1), 14.6 (13.7) -> 14.7 (13.8). No group's rate moved by more than 0.4 points. Out-of-sample Brier, +5% in
+5: 0.1826 against 0.2073 plain (was 0.1822 against 0.2069). Calibration (said -> happened), +5% in 5: 9%->8%, 16%->19%, 23%->25%, 41%->45%, 46%->47% before,
+9%->8%, 16%->19%, 23%->25%, 41%->45%, 46%->46% after; over all 40 groups the average miss is 1.8 points (was 2.0), the largest 7.5 (was 8.1). Selection and calibration still share their years. Odds already issued keep the old model's
+numbers. Minervini's model shares the year-end training rule and was not changed.
