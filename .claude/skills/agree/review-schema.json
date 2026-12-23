@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "summary", "objections", "suggestions"],
+  "properties": {
+    "verdict": { "type": "string", "enum": ["agree", "object"] },
+    "summary": { "type": "string" },
+    "objections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["problem", "evidence", "fix"],
+        "properties": {
+          "problem": { "type": "string" },
+          "evidence": { "type": "string" },
+          "fix": { "type": "string" }
+        }
+      }
+    },
+    "suggestions": { "type": "array", "items": { "type": "string" } }
+  }
+}

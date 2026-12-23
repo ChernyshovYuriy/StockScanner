@@ -229,6 +229,7 @@ This codebase applies strict scope discipline (see `AGENTS.md`):
 - Do not rename, move, or refactor unless explicitly requested.
 - Do not convert in-code constants to CLI arguments, env vars, or config files.
 - If a change outside the immediate scope seems necessary, stop and explain before making it.
+- **Agree first:** before changing trading rules, sizing, what a scheduled service does, saved data or a backtest's method, plan it with Codex through the `agree` skill, and build only what the owner then approves. Typos, wording, display-only fixes and running existing scripts do not need it.
 
 ### Deployment (systemd)
 
