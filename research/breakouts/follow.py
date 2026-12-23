@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 WINDOW = 10                      # sessions after the entry session, as the odds' longer window
-SHOW = 10                        # breakouts of this many most recent sessions are followed (and shown)
+SHOW = WINDOW + 2                # breakouts of this many most recent sessions are followed (and shown): the breakout day, the entry, WINDOW more
 GAINS = (3, 5, 10)
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS follow (ticker TEXT NOT NULL, date TEXT NOT NULL, status TEXT NOT NULL,
@@ -64,14 +64,17 @@ def track(d: pd.DataFrame, day: str, stop: float) -> Optional[Dict]:
 
 
 def update(conn: sqlite3.Connection, bars: Dict[str, pd.DataFrame], session: str) -> int:
-    """Follow every breakout of the last SHOW sessions (by XIU's calendar in `bars`). Returns how many were updated."""
+    """Follow every breakout of the last SHOW sessions (by XIU's calendar in `bars`), and any older one still without its
+    final status (an evening was missed). Returns how many were updated."""
     conn.executescript(SCHEMA)
     cal = bars["XIU.TO"].index
     cal = cal[cal <= pd.Timestamp(session)]
     first = cal[-SHOW].date().isoformat() if len(cal) >= SHOW else "0000"
     now = datetime.now().isoformat(timespec="seconds")
     n = 0
-    for t, day, stop in conn.execute("SELECT ticker, date, lfd_low FROM breakouts WHERE date >= ?", (first,)).fetchall():
+    for t, day, stop in conn.execute(
+            "SELECT b.ticker, b.date, b.lfd_low FROM breakouts b LEFT JOIN follow f ON f.ticker = b.ticker AND f.date = b.date "
+            "WHERE b.date >= ? OR f.status IS NULL OR f.status IN ('waiting', 'open')", (first,)).fetchall():
         d = bars.get(t)
         r = track(d, day, stop) if d is not None else None
         if r is None:

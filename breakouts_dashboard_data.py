@@ -27,8 +27,9 @@ from time_utils import last_trading_day_on_or_before, market_now, previous_tradi
 ROOT = Path(__file__).resolve().parent
 DB_PATH = ROOT / "data" / "breakouts.db"              # research/breakouts/live.py's DB
 ODDS_MODEL = ROOT / "research" / "breakouts" / "odds_model.json"
-SHOW_SESSIONS = 10                                    # research/breakouts/follow.py's SHOW
+SHOW_SESSIONS = 12                                    # research/breakouts/follow.py's SHOW
 GAINS = (3, 5, 10)
+FOLLOW_FIELDS = ("status", "entry_date", "entry", "exit_date", "exit", "last", "last_date", "best", "g3_date", "g5_date", "g10_date", "sessions")
 
 # status -> (words, dashboard.css badge)
 STATES = {
@@ -55,6 +56,7 @@ def touched(r: Dict) -> Optional[int]:
 
 
 def describe(r: Dict) -> Dict:
+    r = {**dict.fromkeys(FOLLOW_FIELDS), **r}             # a database without the follow table yet
     status = r.get("status") or "new"
     words, badge = STATES.get(status, (status, "badge-neutral"))
     g = touched(r)
@@ -102,9 +104,11 @@ def build_breakouts_state() -> Dict:
 # ── Today's prices ───────────────────────────────────────────────────────────
 
 LIVE_STATES = {
-    "entry_today": ("Entered at today's open", "badge-mild_bullish"),
-    "stopped": ("Loss point hit (today)", "badge-bearish"),
+    "entry_today": ("Entry decision tonight", "badge-neutral"),
+    "entry_missed": ("Entry not confirmed yet", "badge-neutral"),       # an evening scan was missed
+    "stopped": ("Loss point touched (today)", "badge-bearish"),
 }
+LIVE_STATUSES = ("waiting", "open")
 
 
 def live_tickers(state: Dict) -> List[str]:
@@ -114,20 +118,21 @@ def live_tickers(state: Dict) -> List[str]:
     if (last_trading_day_on_or_before(today) != today or (now.hour, now.minute) < (9, 30)
             or (state["session"] or "") >= today.isoformat()):
         return []
-    return [r["ticker"] for r in state["rows"] if r["status"] in ("waiting", "open")]
+    return [r["ticker"] for r in state["rows"] if r["status"] in LIVE_STATUSES]
 
 
 def live_row(r: Dict, bar: TodayBar) -> Dict:
-    """r with today's prices. An open one: last, result, and a provisional loss point / gain. One entering today: the
-    snapshot has no open, so its entry and result wait for tonight's scan."""
+    """r with today's prices. An open one: last, result, and a provisional gain. The snapshot has no open, so whether a
+    waiting one was entered, and the exit price of one that touched its loss point, wait for tonight's scan."""
     out = {**r, "last": bar.close, "live": True}
     if r["status"] == "waiting":
-        out["words"], out["badge"] = LIVE_STATES["entry_today"]
+        out["words"], out["badge"] = LIVE_STATES[
+            "entry_today" if r["date"] == previous_trading_day(market_now().date()).isoformat() else "entry_missed"]
         return out
     entry = r["entry"]
     if bar.low <= r["lfd_low"]:
         out["words"], out["badge"] = LIVE_STATES["stopped"]
-        out["result_pct"] = (r["lfd_low"] / entry - 1) * 100
+        out["result_pct"] = None
         return out
     g = max([x for x in GAINS if bar.high >= entry * (1 + x / 100)] + [r["gain_touched"] or 0]) or None
     if g and g != r["gain_touched"]:
@@ -146,6 +151,6 @@ def add_live(state: Dict) -> Dict:
     now = market_now()
     rows = []
     for r in state["rows"]:
-        bar = dmd.intraday_snapshot(r["ticker"]) if r["ticker"] in tickers else None
+        bar = dmd.intraday_snapshot(r["ticker"]) if r["status"] in LIVE_STATUSES else None
         rows.append(live_row(r, bar) if bar is not None else r)
     return {**state, "rows": rows, "live_at": now.strftime("%H:%M")}

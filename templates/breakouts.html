@@ -24,7 +24,7 @@
   {% if error %}<p class="banner banner-error">{{ error }}</p>{% endif %}
 
   <p class="banner banner-info">
-    Canadian stocks that closed 3% over a price line they had tested at least twice (techcharts.net's definition), from the last 10 sessions' evening scans.
+    Canadian stocks that closed 3% over a price line they had tested at least twice (techcharts.net's definition), from the last 12 sessions' evening scans.
     Each is followed as the published trade: bought at the next open, loss point the Last Full Day low, for 10 sessions. Statuses come from each weekday
     evening's scan; during the day the tab adds today's live prices. Buying these breakouts failed the backtests (60 sessions and a month), and they beat
     similar stocks over 5–10 sessions by only 1–3 points: the odds below are evidence for your own review. Nothing here places an order.
@@ -39,10 +39,10 @@
     <p class="live-loading">Loading live prices…</p>
   {% elif live_at %}
     <p class="stat">Live prices at {{ live_at }} ET. A status marked "today" is provisional until tonight's scan;
-      one entering today shows its result after tonight's scan (the open is not in the live read).</p>
+      whether a waiting one was entered, and the result of one that touched its loss point today, come with tonight's scan (the open is not in the live read).</p>
   {% endif %}
   {% if not rows %}
-    <p>No breakouts in the last 10 sessions.</p>
+    <p>No breakouts in the last 12 sessions.</p>
   {% else %}
   <div class="table-wrap">
   <table class="sortable bo-table" data-sort-key="breakouts">
@@ -51,7 +51,7 @@
         <th>Ticker</th>
         <th>Status</th>
         <th title="The session it closed 3% over the line">Breakout</th>
-        <th title="The 200-day average over the last month (it does not move the 5-10 session odds)">200-day</th>
+        <th title="The 200-day average over the last month (not used in the 5-10 session odds: it failed their selection rule)">200-day</th>
         <th title="The tested price line">Line</th>
         <th title="The next session's open: the published entry">Entry</th>
         <th title="The Last Full Day low: sell if the price falls to it">Loss point</th>
@@ -95,8 +95,9 @@
   <p class="banner banner-info">
     Each odds number is the share of past breakouts like this one (every eligible breakout since 2011 on Canadian names, including companies that later
     stopped trading) that touched the gain before the Last Full Day low, counting the entry session and the next 5 or 10. A day that touched both counts
-    as the loss point. Breakouts are compared by volatility (20-day average range, in thirds), the only trait that improved the odds on years it was not
-    fitted on; market trend and the stock's rising 200-day average did not. "Similar stocks" are 20 stocks of the same day and volatility, bought at the next
+    as the loss point. Breakouts are compared by volatility (20-day average range, in thirds), the strongest trait to pass the selection rule on all eight
+    outcomes, tested year by year. Sector also passed, with smaller gains (its history partly uses later sector classifications); market trend and the
+    stock's rising 200-day average failed the rule. "Similar stocks" are 20 stocks of the same day and volatility, bought at the next
     open with a loss point as far below. The odds are what happened, not a forecast of a gain after costs: a gain touched intraday may not be sold there.
   </p>
   <div class="table-wrap">

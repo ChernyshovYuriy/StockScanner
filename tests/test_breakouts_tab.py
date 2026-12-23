@@ -1,6 +1,7 @@
 """The /breakouts tab: the evening follow-up (research/breakouts/follow.py) and its dashboard view. No network."""
 from __future__ import annotations
 
+import sqlite3
 from datetime import datetime
 
 import numpy as np
@@ -57,6 +58,60 @@ def test_done_after_the_window():
     assert r["exit_date"] == frame(rows).index[1 + follow.WINDOW].date().isoformat()
 
 
+def evenings(c, d, days, ticker="A.TO"):
+    """The evening scans of `days` (positions in d), each seeing the bars up to its session."""
+    for i in days:
+        with c:
+            follow.update(c, {"XIU.TO": d[:i + 1], ticker: d[:i + 1]}, d.index[i].date().isoformat())
+
+
+def stored(c, ticker="A.TO", day="2026-11-02"):
+    c.row_factory = sqlite3.Row
+    return dict(c.execute("SELECT * FROM follow WHERE ticker = ? AND date = ?", (ticker, day)).fetchone())
+
+
+QUIET = [(99, 101, 98, 100)] + [(100, 101, 99, 100 + i / 10) for i in range(1, 16)]
+
+
+@pytest.mark.parametrize("days", [range(12), [0, 1, 5, 12], [12]])          # every evening; the last one missed; none before
+def test_the_evening_follow_up_reaches_its_final_result(tmp_path, days):
+    c = db(tmp_path, [("A.TO", "2026-11-02", 95.0)])
+    d = frame(QUIET)
+    seen = []
+    for i in days:
+        evenings(c, d, [i])
+        seen.append(stored(c)["status"])
+    assert seen == ["waiting" if i == 0 else "open" if i < 11 else "done" for i in days]
+    r = stored(c)
+    assert (r["sessions"], r["exit"], r["exit_date"]) == (11, 101.1, d.index[11].date().isoformat())
+
+
+@pytest.mark.parametrize("days", [range(12), [0, 9, 12]])
+def test_the_last_two_sessions_count(tmp_path, days):
+    c = db(tmp_path, [("A.TO", "2026-11-02", 95.0), ("B.TO", "2026-11-02", 95.0)])
+    stop, gain = list(QUIET), list(QUIET)
+    stop[10], gain[11] = (100, 101, 94, 96), (100, 104, 99, 103)
+    evenings(c, frame(stop), days)
+    evenings(c, frame(gain), days, "B.TO")
+    a, b = stored(c), stored(c, "B.TO")
+    assert (a["status"], a["exit"], a["exit_date"]) == ("stopped", 95.0, "2026-11-16")
+    assert (b["status"], b["exit"], b["g3_date"]) == ("done", 103, "2026-11-17")
+
+
+def test_old_unfinished_rows_are_finished_and_finished_ones_kept(tmp_path):
+    names = ["OPEN.TO", "WAIT.TO", "NONE.TO", "DONE.TO", "GONE.TO"]
+    c = db(tmp_path, [(t, "2026-11-02", 95.0) for t in names])
+    c.executescript(follow.SCHEMA)
+    for t, status in (("OPEN.TO", "open"), ("WAIT.TO", "waiting"), ("DONE.TO", "stopped"), ("GONE.TO", "open")):
+        c.execute("INSERT INTO follow (ticker, date, status, exit, updated_at) VALUES (?, '2026-11-02', ?, 1, 'before')", (t, status))
+    kept = stored(c, "DONE.TO")
+    d = frame(QUIET)
+    with c:
+        n = follow.update(c, {"XIU.TO": d, **{t: d for t in names[:4]}}, d.index[-1].date().isoformat())
+    assert n == 3 and [stored(c, t)["status"] for t in names] == ["done", "done", "done", "stopped", "open"]
+    assert stored(c, "DONE.TO") == kept
+
+
 # ── The tab's data ───────────────────────────────────────────────────────────
 
 def db(tmp_path, rows, session="2026-11-04"):
@@ -82,11 +137,11 @@ def test_the_tab_shows_followed_breakouts_with_odds(tab):
             "B.TO": frame([(99, 101, 98, 100), (99, 101, 98, 100)], start="2026-11-03")}
     with c:
         bodds.issue(c, "2026-11-04", bars["XIU.TO"], model())
-        assert follow.update(c, bars, "2026-11-04") == 2
+        assert follow.update(c, bars, "2026-11-04") == 2                    # OLD.TO has no bars
     c.close()
     s = dash.build_breakouts_state()
     rows = {r["ticker"]: r for r in s["rows"]}
-    assert set(rows) == {"A.TO", "B.TO"}                                         # older than 10 sessions: not shown
+    assert set(rows) == {"A.TO", "B.TO"}                                         # older than 12 sessions: not shown
     a = rows["A.TO"]
     assert a["words"] == "+3% touched" and a["result_pct"] == pytest.approx(3.5) and a["best_pct"] == pytest.approx(4.0)
     assert a["odds"]["cells"][5][0][3].endswith("6,000 past breakouts; similar stocks the same day 30%")
@@ -107,10 +162,52 @@ def test_live_prices_update_open_and_entering_breakouts(monkeypatch):
     r = dash.live_row(open_row, TodayBar(low=101, close=104, high=105.5, source="5m"))
     assert r["words"] == "+5% touched (today)" and r["result_pct"] == pytest.approx(4) and r["best_pct"] == pytest.approx(5.5)
     r = dash.live_row(open_row, TodayBar(low=94, close=96, high=101, source="5m"))
-    assert r["words"] == "Loss point hit (today)" and r["result_pct"] == pytest.approx(-5)
+    assert r["words"] == "Loss point touched (today)" and r["result_pct"] is None              # it may have gapped under
     waiting = dash.describe({**base, "status": "waiting", "entry": None, "g3_date": None})
-    r = dash.live_row(waiting, TodayBar(low=99, close=101, high=102, source="5m"))
-    assert r["words"] == "Entered at today's open" and r["result_pct"] is None and r["last"] == 101
+    for day, words in ((3, "Entry decision tonight"), (4, "Entry not confirmed yet")):             # the entry session; a scan was missed
+        monkeypatch.setattr(dash, "market_now", lambda: datetime(2026, 11, day, 11, 0))
+        for low in (99, 90):
+            r = dash.live_row(waiting, TodayBar(low=low, close=101, high=112, source="5m"))
+            assert (r["words"], r["result_pct"], r["best_pct"], r["last"]) == (words, None, waiting["best_pct"], 101)
+
+
+def test_live_prices_touch_only_waiting_and_open_rows(monkeypatch):
+    base = {"ticker": "A.TO", "close": 100, "lfd_low": 95.0, "rising": 1}
+    rows = [dash.describe({**base, "date": "2026-11-05", "status": "open", "entry": 100.0, "last": 101.0}),
+            dash.describe({**base, "date": "2026-10-28", "status": "stopped", "entry": 100.0, "exit": 95.0, "last": 97.0}),
+            dash.describe({**base, "date": "2026-10-27", "status": "no_trade", "entry": 94.0, "last": 97.0}),
+            dash.describe({**base, "date": "2026-10-26"})]
+    monkeypatch.setattr(dash, "market_now", lambda: datetime(2026, 11, 9, 11, 0))
+    monkeypatch.setattr(dash.dmd, "prefetch", lambda *a, **k: None)
+    monkeypatch.setattr(dash.dmd, "intraday_snapshot", lambda t: TodayBar(low=99, close=104, high=104, source="5m"))
+    got = dash.add_live({"session": "2026-11-06", "rows": rows})["rows"]
+    assert got[0]["live"] and got[0]["result_pct"] == pytest.approx(4)
+    assert got[1:] == rows[1:]
+
+
+def test_the_final_result_is_shown_for_one_evening(tab, monkeypatch):
+    d = frame(QUIET)
+    c = db(tab, [("A.TO", "2026-11-02", 95.0)], session="2026-11-17")
+    evenings(c, d, range(12))
+    r = dash.build_breakouts_state()["rows"][0]
+    assert r["words"] == "10 sessions over" and r["result_pct"] == pytest.approx(1.1)
+    gain = list(QUIET)
+    gain[4] = (100, 104, 99, 103)
+    evenings(c, frame(gain), range(12))
+    r = dash.build_breakouts_state()["rows"][0]                                  # a gain touched keeps its badge, with the final result
+    assert r["words"] == "+3% touched" and r["result_pct"] == pytest.approx(1.1)
+    with c:
+        c.execute("INSERT INTO runs VALUES ('2026-11-18', 'x', 100)")
+    c.close()
+    assert dash.build_breakouts_state()["rows"] == []
+
+
+def test_the_page_renders_without_a_follow_table(tab, monkeypatch):
+    import dashboard_app
+    db(tab, [("A.TO", "2026-11-04", 95.0)]).close()
+    monkeypatch.setattr("dashboard_app._deferred", lambda: False)
+    page = dashboard_app.create_app().test_client().get("/breakouts")
+    assert page.status_code == 200 and "Not followed yet" in page.data.decode() and "strongest trait" in page.data.decode()
 
 
 def test_live_tickers_only_during_the_session_before_the_scan(monkeypatch):
