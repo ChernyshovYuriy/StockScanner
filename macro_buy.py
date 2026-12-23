@@ -39,6 +39,7 @@ Usage
 from __future__ import annotations
 
 import sys
+import time
 import uuid
 from datetime import date
 from typing import Optional
@@ -47,7 +48,7 @@ import duckdb
 import pandas as pd
 from colorama import Fore, Style, init
 
-from concurrent_utils import acquire_lock
+from concurrent_utils import acquire_lock, wait_for_service
 from config import MACRO_DB_PATH, MACRO_INITIAL_CAPITAL, MACRO_MAX_POSITIONS, MACRO_RISK_PER_TRADE_PCT
 from market_data import DEFAULT_PROVIDER
 from db import DB_PATH as CORE_DB_PATH  # captured at import time -- see module docstring
@@ -71,6 +72,12 @@ from schema_keys import (
 from time_utils import is_market_open, market_today, previous_trading_day
 
 init(autoreset=True)
+
+# virtual_buy.py runs in the same 9:45 slot and writes trading.db. DuckDB
+# allows no reader beside a writer (either side crashes), so wait for it.
+CORE_BUY_WAIT_SECONDS = 300
+CORE_READ_TRIES = 10
+CORE_READ_RETRY_SECONDS = 2.0
 
 
 def _parse_signal_date(row: pd.Series):
@@ -98,10 +105,21 @@ def _read_core_intents(as_of_date: date) -> pd.DataFrame:
     Never calls db.init_db(path=CORE_DB_PATH) -- this is a plain read-only
     connection, entirely separate from this module's own db.py writes
     against MACRO_DB_PATH.
+
+    Waits for a running virtual_buy.py to finish first, then retries a lock
+    held briefly by anything else (e.g. the dashboard).
     """
     if not CORE_DB_PATH.exists():
         return pd.DataFrame()
-    conn = duckdb.connect(str(CORE_DB_PATH), read_only=True)
+    wait_for_service("virtual_buy", timeout=CORE_BUY_WAIT_SECONDS)
+    for attempt in range(1, CORE_READ_TRIES + 1):
+        try:
+            conn = duckdb.connect(str(CORE_DB_PATH), read_only=True)
+            break
+        except duckdb.IOException:
+            if attempt == CORE_READ_TRIES:
+                raise
+            time.sleep(CORE_READ_RETRY_SECONDS)
     try:
         return conn.execute(
             "SELECT id, ticker, signal_date, pattern, entry_price_planned, "

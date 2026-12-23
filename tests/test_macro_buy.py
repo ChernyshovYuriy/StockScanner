@@ -5,11 +5,14 @@ touched by the test suite)."""
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from datetime import timedelta
 
 import duckdb
 import pytest
 
+import concurrent_utils
 import db as db_module
 import macro_buy
 from db import get_open_positions_df, init_db, save_intents, set_cash
@@ -214,3 +217,46 @@ def test_read_core_intents_never_calls_db_init(tmp_path, monkeypatch):
 
     assert calls == []
     assert not df.empty
+
+
+def _hold_in_child(code, *args):
+    """Run `code` in another process (both locks are per-process); returns once it prints."""
+    child = subprocess.Popen([sys.executable, "-c", code, *map(str, args)], stdout=subprocess.PIPE, text=True)
+    assert child.stdout.readline().strip() == "held"
+    return child
+
+
+def test_read_core_intents_retries_while_core_db_is_locked(tmp_path, monkeypatch):
+    core_path, _ = _seed(tmp_path, [_intent_row("AAA", rr=3.0, signal_date=_today_iso())])
+    monkeypatch.setattr(macro_buy, "CORE_DB_PATH", core_path)
+    monkeypatch.setattr(macro_buy, "CORE_READ_RETRY_SECONDS", 0.2)
+    monkeypatch.setattr(macro_buy, "CORE_READ_TRIES", 50)
+    child = _hold_in_child(
+        "import duckdb, sys, time; c = duckdb.connect(sys.argv[1]); print('held', flush=True); time.sleep(1); c.close()",
+        core_path)
+    with pytest.raises(duckdb.IOException):
+        duckdb.connect(str(core_path), read_only=True)
+
+    df = macro_buy._read_core_intents(market_today().date() - timedelta(days=1))
+
+    child.wait()
+    assert list(df["ticker"]) == ["AAA"]
+
+
+def test_read_core_intents_waits_for_running_virtual_buy(tmp_path, monkeypatch):
+    core_path, _ = _seed(tmp_path, [_intent_row("AAA", rr=3.0, signal_date=_today_iso())])
+    monkeypatch.setattr(macro_buy, "CORE_DB_PATH", core_path)
+    monkeypatch.setattr(concurrent_utils, "LOCKS_PATH", tmp_path)
+    child = _hold_in_child(
+        "import fcntl, sys, time; f = open(sys.argv[1], 'w'); fcntl.flock(f, fcntl.LOCK_EX); "
+        "print('held', flush=True); time.sleep(60)", tmp_path / "virtual_buy.lock")
+    try:
+        monkeypatch.setattr(macro_buy, "CORE_BUY_WAIT_SECONDS", 0)
+        with pytest.raises(TimeoutError):
+            macro_buy._read_core_intents(market_today().date())
+    finally:
+        child.kill()
+        child.wait()
+
+    assert not macro_buy._read_core_intents(market_today().date()).empty
+    concurrent_utils.acquire_lock("virtual_buy")[1].close()  # the probe left the lock free
