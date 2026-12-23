@@ -187,7 +187,7 @@ def _build_macro_positions() -> List[Dict]:
             rows.append(_no_data_row(pos, stale_no_data_row(stale_rec)[POSITION_COL_REASON], use_intraday, df))
             continue
         result = compute_signals(pos, df, today_bar=today_bar, planned_stop=pos.stop_price)
-        rows.append(result)
+        rows.append(dashboard_market_data.label_rebuilt(result))
 
     return rows
 

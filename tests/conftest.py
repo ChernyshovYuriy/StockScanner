@@ -10,6 +10,8 @@ def _no_dashboard_prefetch(monkeypatch):
     monkeypatch.setattr(dashboard_market_data, "prefetch", lambda daily, intraday=(): None)
     dashboard_market_data._daily.clear()
     dashboard_market_data._intraday.clear()
+    dashboard_market_data._rebuilt.clear()
     yield
     dashboard_market_data._daily.clear()
     dashboard_market_data._intraday.clear()
+    dashboard_market_data._rebuilt.clear()

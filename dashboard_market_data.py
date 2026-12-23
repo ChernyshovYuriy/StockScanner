@@ -29,6 +29,12 @@ position_monitor.load_or_fetch_data() -- which also reads the CSV cache, so
 a delisted name (SES.TO) still shows its last known bars and the stale-data
 check still fires.
 
+Yahoo sometimes publishes a finished session's daily bar with an empty close
+(2026-12-22, every symbol). download_range() drops such a bar, which left every
+position a day old and NO_DATA. When the last completed session is missing, its
+high/low/close are rebuilt from Yahoo's 5-min bars (one more batched call, only
+then) and label_rebuilt() says so on the row.
+
 Read-only: never writes the CSV cache or any DB. Dashboard process only --
 the scheduled monitors keep fetching fresh on every run.
 """
@@ -46,7 +52,8 @@ from config import DASHBOARD_SNAPSHOT_CACHE_TTL_SECONDS
 from market_data import DEFAULT_PROVIDER, TodayBar
 from position_monitor import fetch_intraday_snapshot as _fetch_one_snapshot
 from position_monitor import load_or_fetch_data as _load_one
-from time_utils import is_market_open, market_today
+from schema_keys import POSITION_COL_REASON
+from time_utils import is_market_open, latest_completed_trading_day, market_today
 
 DAILY_BARS_MAX_AGE_SECONDS = 30 * 60
 
@@ -55,6 +62,8 @@ _lock = threading.Lock()
 _daily: Dict[str, Tuple[float, bool, date, pd.DataFrame]] = {}
 # ticker -> (fetched_at monotonic, snapshot or None)
 _intraday: Dict[str, Tuple[float, Optional[TodayBar]]] = {}
+# ticker -> the session whose daily bar was rebuilt from 5-min bars
+_rebuilt: Dict[str, date] = {}
 
 
 def _daily_is_fresh(ticker: str, start: date, now: float, market_open: bool) -> bool:
@@ -67,6 +76,31 @@ def _daily_is_fresh(ticker: str, start: date, now: float, market_open: bool) -> 
     # Fetched mid-session but the market has since closed: pick up the
     # final daily bar instead of the partial one.
     return not (fetched_open and not market_open)
+
+
+def _rebuild_last_session(data: Dict[str, pd.DataFrame]) -> None:
+    """Add the last completed session to every downloaded history missing it."""
+    day = latest_completed_trading_day()
+    stamp = pd.Timestamp(day)
+    for ticker in data:
+        _rebuilt.pop(ticker, None)
+    missing = sorted(t for t, df in data.items() if not df.empty and stamp not in df.index.normalize())
+    if not missing:
+        return
+    bars = DEFAULT_PROVIDER.get_intraday_snapshots(missing, day=day)
+    for ticker, bar in bars.items():
+        df = data[ticker]
+        row = {"Open": float("nan"), "High": bar.high, "Low": bar.low, "Close": bar.close, "Volume": float("nan")}
+        data[ticker] = pd.concat([df, pd.DataFrame([row], index=[stamp]).reindex(columns=df.columns)]).sort_index()
+        _rebuilt[ticker] = day
+
+
+def label_rebuilt(row: Dict) -> Dict:
+    """Say on a position's row that its last session was rebuilt, if it was."""
+    day = _rebuilt.get(row.get("ticker"))
+    if day is not None:
+        row[POSITION_COL_REASON] = f"{row.get(POSITION_COL_REASON, '')}; {day} bar rebuilt from 5-min prices (Yahoo daily close missing)"
+    return row
 
 
 def prefetch(daily: Dict[str, date], intraday: Iterable[str] = ()) -> None:
@@ -84,6 +118,7 @@ def prefetch(daily: Dict[str, date], intraday: Iterable[str] = ()) -> None:
             data, failed = DEFAULT_PROVIDER.download_range(
                 sorted(stale), start=min(stale.values()).isoformat(), end=end,
             )
+            _rebuild_last_session(data)
             for ticker, start in stale.items():
                 df = data.get(ticker)
                 if df is None or df.empty or ticker in failed:

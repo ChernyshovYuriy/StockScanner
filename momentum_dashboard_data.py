@@ -179,7 +179,7 @@ def _build_momentum_positions() -> List[Dict]:
         result = compute_signals(
             pos, df, today_bar=today_bar, exit_params=MOMENTUM_EXIT_PARAMS, planned_stop=pos.stop_price,
         )
-        rows.append(result)
+        rows.append(dashboard_market_data.label_rebuilt(result))
 
     return rows
 

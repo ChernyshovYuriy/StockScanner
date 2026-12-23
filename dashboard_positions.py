@@ -138,7 +138,7 @@ def _build_live_positions() -> List[Dict]:
         result = compute_signals(
             pos, df, today_bar=today_bar, planned_stop=pos.stop_price, pre_close_session=pre_close_session
         )
-        rows.append(result)
+        rows.append(dashboard_market_data.label_rebuilt(result))
 
     return rows
 

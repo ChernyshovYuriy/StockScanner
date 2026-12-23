@@ -143,7 +143,8 @@ def _build_kangaroo_positions() -> List[Dict]:
         if stale_rec is not None:
             rows.append(_no_data_row(pos, stale_no_data_row(stale_rec)[POSITION_COL_REASON]))
             continue
-        rows.append(compute_kangaroo_signal(pos, df, today_bar=today_bar, max_hold_days=KANGAROO_MAX_HOLD_DAYS))
+        rows.append(dashboard_market_data.label_rebuilt(
+            compute_kangaroo_signal(pos, df, today_bar=today_bar, max_hold_days=KANGAROO_MAX_HOLD_DAYS)))
 
     return rows
 

@@ -55,7 +55,7 @@ import math
 import time
 import warnings
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -247,9 +247,11 @@ class MarketDataProvider:
         raise NotImplementedError
 
 
-def _today_bar_from_5m(df: pd.DataFrame, *, completed_only: bool = False) -> Optional[TodayBar]:
+def _today_bar_from_5m(
+    df: pd.DataFrame, *, completed_only: bool = False, day: Optional[date] = None,
+) -> Optional[TodayBar]:
     """Today's session low/close/high from one ticker's 5-min bars, or None
-    when none of them are from today."""
+    when none of them are from today. `day` picks another session instead."""
     df = df.dropna(subset=["High", "Low", "Close"])
     # period="1d" is Yahoo's LAST session, not necessarily today's: on a
     # day its feed hasn't started yet it returns yesterday's bars, and
@@ -258,7 +260,7 @@ def _today_bar_from_5m(df: pd.DataFrame, *, completed_only: bool = False) -> Opt
     idx = df.index
     if idx.tz is not None:
         idx = idx.tz_convert(TSX_TZ)
-    df = df[idx.date == market_today().date()]
+    df = df[idx.date == (day or market_today().date())]
     if completed_only:
         if df.index.tz is None:
             return None
@@ -476,19 +478,20 @@ class LiveDataProvider(MarketDataProvider):
             print(f"    {Fore.YELLOW}Intraday snapshot failed for {ticker}: {e}{Style.RESET_ALL}")
             return None
 
-    def get_intraday_snapshots(self, tickers: List[str]) -> Dict[str, TodayBar]:
+    def get_intraday_snapshots(self, tickers: List[str], day: Optional[date] = None) -> Dict[str, TodayBar]:
         """Batched get_intraday_snapshot(): one yf.download for every ticker
         instead of one round trip each (the web dashboard values all open
         positions at once). A ticker that failed or has no bars today is
         absent from the result — callers treat that exactly like a None
-        from get_intraday_snapshot()."""
+        from get_intraday_snapshot(). `day` asks for a recent past session
+        (one of Yahoo's last 5) instead of today's."""
         out: Dict[str, TodayBar] = {}
         if not tickers:
             return out
         try:
             raw = yf.download(
                 tickers=list(tickers),
-                period="1d",
+                period="1d" if day is None else "5d",
                 interval="5m",
                 auto_adjust=True,
                 progress=False,
@@ -511,7 +514,7 @@ class LiveDataProvider(MarketDataProvider):
                     df = raw
                 else:
                     continue
-                bar = _today_bar_from_5m(df)
+                bar = _today_bar_from_5m(df, day=day)
                 if bar is not None:
                     out[ticker] = bar
             except Exception:
