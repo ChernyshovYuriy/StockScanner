@@ -85,7 +85,7 @@ def build_minervini_state() -> Dict:
     out = []
     for r in rows:
         d = describe(dict(r))
-        d["odds"] = odds_cells(issued.get((d["ticker"], d["signal"])))
+        d["odds"] = odds_cells(issued.get((d["ticker"], d["signal"])), similar=False)
         out.append(d)
     return {"rows": out, "session": session, "odds_info": odds_info(forward)}
 
@@ -103,8 +103,9 @@ def read_odds(conn: sqlite3.Connection) -> Dict:
     return out
 
 
-def odds_cells(o: Optional[Dict], noun: str = "setups") -> Optional[Dict]:
-    """{"cells": {window: [(gain %, p, peer_p, tooltip)]}}, or None when the setup has no odds."""
+def odds_cells(o: Optional[Dict], noun: str = "setups", similar: bool = True) -> Optional[Dict]:
+    """{"cells": {window: [(gain %, p, peer_p, tooltip)]}}, or None when the setup has no odds. similar: with the similar
+    stocks' rate (the Breakouts tab; a setup's is not comparable with it, research/minervini/odds.py)."""
     if not o:
         return None
     def basis(c: Dict) -> str:
@@ -118,9 +119,10 @@ def odds_cells(o: Optional[Dict], noun: str = "setups") -> Optional[Dict]:
             c = o.get((g, h))
             if c is None:
                 continue
-            peer = f"; similar stocks the same day {c['peer_p']:.0%}" if c.get("peer_p") is not None else ""
+            peer_p = c.get("peer_p") if similar else None
+            peer = f"; similar stocks the same day {peer_p:.0%}" if peer_p is not None else ""
             span = f" ({c['lo']:.0%}-{c['hi']:.0%})" if c.get("lo") is not None else ""
-            cells[h].append((g, c["p"], c.get("peer_p"), f"+{g}% in the entry session or the next {h}, before the loss point: {c['p']:.0%}{span}, {basis(c)}{peer}"))
+            cells[h].append((g, c["p"], peer_p, f"+{g}% in the entry session or the next {h}, before the loss point: {c['p']:.0%}{span}, {basis(c)}{peer}"))
     return {"cells": cells}
 
 
@@ -145,7 +147,12 @@ def odds_info(forward: List[Dict], path: Path = ODDS_MODEL) -> Optional[Dict]:
         rows.append({"gain": round(m["gain"] * 100), "window": m["window"], "p": m["all"]["p"], "n": m["all"]["n"],
                      "peer_p": m["all"]["peer_p"], "feature": m["feature"],
                      "calibration": ", ".join(f"{c['predicted']:.0%}→{c['happened']:.0%}" for c in cal)})
-    return {"rows": rows, "built_at": model["built_at"][:10], "forward": forward}
+    info = {"rows": rows, "built_at": model["built_at"][:10], "forward": forward}
+    after = [{"gain": round(m["gain"] * 100), "window": m["window"], **{k: m["after_fill"][k] for k in ("n", "setups", "similar", "diff", "lo", "hi")}}
+             for m in model["outcomes"].values() if (m.get("after_fill") or {}).get("n")]
+    if after:                                              # Minervini: setups against similar stocks, compared apart
+        info.update(after=after, after_zero=sum(a["lo"] <= 0 <= a["hi"] for a in after))
+    return info
 
 
 # live state -> (words, badge); "(today)" marks a status the evening scan has not confirmed yet

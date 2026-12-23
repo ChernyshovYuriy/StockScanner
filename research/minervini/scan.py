@@ -163,7 +163,7 @@ def describe(r, o=None) -> str:
         f"{r.ticker}   close {r.close:,.2f}   strength rank {r.rank:.0%}   rest {r.rest} days, {r.depth:.1%} deep, volume {r.dry:.1f}x",
         f"  ENTRY        buy above {r.pivot:,.2f}   ({r.pivot / r.close - 1:+.1%} from the close; not above {mm.DEFAULT.chase * r.pivot:,.2f}; good for {mm.WEEK} sessions)",
         f"  LOSS POINT   {r.stop:,.2f}   ({r.stop / r.pivot - 1:+.1%} from the entry)",
-        f"  TAKE PROFIT  {r.target:,.2f}   (+20%)"] + (odds.email_lines(o) if o else []))
+        f"  TAKE PROFIT  {r.target:,.2f}   (+20%)"] + (odds.email_lines(o, similar=False) if o else []))
 
 
 STATES = {"waiting": "waiting for the entry", "bought": "entry hit", "stopped": "entry hit, then the loss point", "target": "entry hit, then +20%", "time": "entry hit, sold at the time limit",

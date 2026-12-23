@@ -1,6 +1,6 @@
 """
 Odds for each Minervini setup: how often a setup like it reached +2/+3/+5/+10% before its loss point, within 5 and 10
-sessions of the fill -- with the same odds for the matched peers (same-day trend-template names, record.py) beside it.
+sessions of the fill. Apart from it: setups against their matched peers (same-day trend-template names, record.py).
 Evidence for the owner's own review, not a signal: nothing here says buy.
 
 Rules, fixed before any result was looked at (2026-12-06):
@@ -8,16 +8,23 @@ Rules, fixed before any result was looked at (2026-12-06):
   next h sessions (h = 5, 10; the same window as record.py's high5/high10). A bar that touches both counts as the loss
   point, and so does a fill-session low under the loss point even if it came before the fill (conservative: daily
   bars cannot tell the order).
-- Peers: entered at the next open (record.py), with a loss point at the same % below the entry as their setup's.
 - Model: the history's rate (data/minervini_history.db, every setup the live rule would have emailed since 2011,
   EODHD), split by at most one feature per outcome, among: volatility (20-day ATR%, terciles), market (XIU above its
-  rising 200-day average or not), sector (GICS; under 30 cases: "Other"), fill session (the next session or later).
+  rising 200-day average or not), sector (GICS; under 30 cases: "Other").
   Walk-forward by year (test 2016..2026, train on the years before): a feature is used only if its out-of-sample
   Brier score beats the plain rate in total AND in at least two thirds of the test years; of those, the largest gain.
   A group's rate is shrunk toward the plain rate by 20 cases' weight; its range is a 90% Wilson interval.
+- Corrected 2026-12-23 (agreed before the new odds were seen; LIVE_PLAN.md): sessions are those of the `market` table and
+  nothing is read past one the name lacks; a test year trains only on setups whose longest window was over before it;
+  sector only from an XIC file of the two months before the signal; an unknown value gets the plain rate in the test too;
+  the fill session is no longer a feature (it is not known when the odds are given).
+- Similar stocks (`after_fill`; replaces, 2026-12-23, a comparison of filled setups with the peers of all setups, which made
+  setups look better: chosen after that was seen): setup and peers are all bought at the open after the fill session, with
+  the same loss distance (from that open to the setup's loss point); the same setups in both averages, peers averaged per
+  setup; 90% range from whole signal months resampled. It says nothing on buying at the pivot itself.
 - Calibration: the chosen model's out-of-sample predictions in five groups, predicted against what happened.
 - Forward record: the live scan stores each setup's odds the first evening it is seen (never changed afterwards) and
-  scores them once the outcome is known, so the odds have a record of their own.
+  scores them once the outcome is known, so the odds have a record of their own. Scoring waits at a session the name lacks.
 
 The model (counts and rates only, no prices) is research/minervini/odds_model.json, built here from the history.
     python -m research.minervini.odds build       # from data/minervini_history.db (local; EODHD stays local)
@@ -37,16 +44,17 @@ import numpy as np
 import pandas as pd
 
 from config import MINERVINI_DB_PATH
-from research.minervini import record
+from research.minervini import method as mm, record
 
 GAINS = (0.02, 0.03, 0.05, 0.10)
 WINDOWS = (5, 10)
 OUTCOMES = [(g, h) for h in WINDOWS for g in GAINS]
-FEATURES = ("volatility", "market", "sector", "fill")
+FEATURES = ("volatility", "market", "sector")
 TEST_YEARS = range(2016, 2027)
 SHRINK = 20
 MIN_SECTOR = 30
 Z90 = 1.6449
+RESAMPLES = 2000
 MODEL = Path(__file__).with_name("odds_model.json")
 
 
@@ -71,39 +79,124 @@ def touches(high, low, entry, stop) -> Dict[str, Optional[int]]:
     return {key(g, h): first_touch(np.asarray(high, float), np.asarray(low, float), entry, stop, g, h) for g, h in OUTCOMES}
 
 
-# ── The evidence table: one row per filled setup and per peer, with its features and outcomes ─
+# ── The evidence table: one row per filled setup, with its features and outcomes ─
 
-def _bars(conn) -> Dict[str, pd.DataFrame]:
-    b = pd.read_sql("SELECT ticker, date, high, low FROM bars ORDER BY ticker, date", conn)
-    return {t: d.set_index("date")[["high", "low"]] for t, d in b.groupby("ticker")}
-
-
-def _after(bars: Dict[str, pd.DataFrame], t: str, day: str):
-    d = bars.get(t)
-    if d is None:
-        return np.array([]), np.array([])
-    d = d.loc[day:].iloc[:max(WINDOWS) + 1]
-    return d.high.to_numpy(), d.low.to_numpy()
+def _sessions(conn) -> List[str]:
+    return [r[0] for r in conn.execute("SELECT date FROM market ORDER BY date")]
 
 
-def evidence(conn) -> Tuple[pd.DataFrame, pd.DataFrame]:
-    """(setups, peers): features + outcome columns, from a record database (record.py's schema)."""
-    bars = _bars(conn)
+def _bars(conn) -> Dict[str, Dict[str, Tuple]]:
+    out: Dict[str, Dict[str, Tuple]] = {}
+    for t, d, o, h, l in conn.execute("SELECT ticker, date, open, high, low FROM bars"):
+        out.setdefault(t, {})[d] = (o, h, l)
+    return out
+
+
+def known_path(have: Dict[str, Tuple], days: Iterable[str]) -> List[Tuple]:
+    """The (open, high, low) of these sessions up to the first one the name lacks: nothing is read past it."""
+    out = []
+    for d in days:
+        bar = have.get(d)
+        if bar is None or None in bar:
+            break
+        out.append(bar)
+    return out
+
+
+def evidence(conn) -> pd.DataFrame:
+    """Every filled setup of a record database (record.py's schema): features, outcome columns, `known_by` (the last session
+    of its longest window) and `left_out` (why it has no outcomes at all; None: it has)."""
+    cal, bars = _sessions(conn), _bars(conn)
+    pos = {d: i for i, d in enumerate(cal)}
     trend = dict(conn.execute("SELECT date, xiu_trend FROM market").fetchall())
-    s = pd.read_sql("SELECT ticker, signal, state, pivot, stop, fill_date, fill_price, fill_session, atr20, sector FROM setups", conn)
+    s = pd.read_sql("SELECT ticker, signal, stop, fill_date, fill_price, atr20, sector, sector_source FROM setups WHERE state = 'bought'", conn)
     s["year"] = s.signal.str[:4].astype(int)
     s["market"] = s.signal.map(trend)
-    s["risk"] = 1 - s["stop"] / s["fill_price"].fillna(s["pivot"])
+    s["sector"] = s.sector.where(s.sector_source == "xic", None)          # the others were not known then
     rows = []
     for r in s.itertuples():
-        out = touches(*_after(bars, r.ticker, r.fill_date), r.fill_price, r.stop) if r.state == "bought" else {}
-        rows.append(out)
-    setups = pd.concat([s, pd.DataFrame(rows, index=s.index, columns=[key(g, h) for g, h in OUTCOMES])], axis=1)
-    p = pd.read_sql("SELECT ticker, signal, peer, entry_date, entry, atr20, sector FROM peers", conn)
-    p = p.merge(s[["ticker", "signal", "risk", "year", "market"]], on=["ticker", "signal"])
-    rows = [touches(*_after(bars, r.peer, r.entry_date), r.entry, r.entry * (1 - r.risk)) if isinstance(r.entry_date, str) else {} for r in p.itertuples()]
-    peers = pd.concat([p, pd.DataFrame(rows, index=p.index, columns=[key(g, h) for g, h in OUTCOMES])], axis=1)
-    return setups[setups.state == "bought"].reset_index(drop=True), peers
+        have, i, end = bars.get(r.ticker, {}), pos[r.fill_date], pos[r.fill_date] + max(WINDOWS)
+        row = {"left_out": None, "known_by": cal[end] if end < len(cal) else None}
+        before = cal[pos[r.signal] + 1:i + 1]
+        if len(known_path(have, before)) < len(before):
+            row["left_out"] = "a session missing before the fill"
+        elif end >= len(cal):                              # else only the quick outcomes would count
+            row["left_out"] = "window past the end of the data"
+        else:
+            path = known_path(have, cal[i:end + 1])
+            row.update(touches([x[1] for x in path], [x[2] for x in path], r.fill_price, r.stop))
+        rows.append(row)
+    return pd.concat([s, pd.DataFrame(rows, index=s.index, columns=["left_out", "known_by"] + [key(g, h) for g, h in OUTCOMES])], axis=1)
+
+
+# ── Setups against similar stocks, both bought at the open after the fill session ─
+
+def _leg(have: Dict[str, Tuple], days: List[str], risk: float, stop: Optional[float] = None) -> Optional[Dict[str, Optional[int]]]:
+    """Outcomes of a buy at the genuine open of the first of these sessions, the loss point at `stop`, else `risk` below; None
+    without that open."""
+    path = known_path(have, days)
+    if not path or not path[0][0] > 0:
+        return None
+    entry = path[0][0]
+    return touches([x[1] for x in path], [x[2] for x in path], entry, entry * (1 - risk) if stop is None else stop)
+
+
+def after_fill(conn, setups: pd.DataFrame) -> pd.DataFrame:
+    """One row per filled setup: its features, `out` (why it is not compared; None: it is), and per outcome its own result
+    (s_...) and the mean of its peers' (p_...), all bought at the open after the fill session with the same loss distance:
+    what is left between that open and the setup's loss point."""
+    cal, bars = _sessions(conn), _bars(conn)
+    pos = {d: i for i, d in enumerate(cal)}
+    peers = {k: list(g.peer) for k, g in pd.read_sql("SELECT ticker, signal, peer FROM peers", conn).groupby(["ticker", "signal"])}
+    cols = [key(g, h) for g, h in OUTCOMES]
+    rows = []
+    for r in setups.itertuples():
+        row = {"out": None}
+        rows.append(row)
+        have, first = bars.get(r.ticker, {}), pos[r.fill_date] + 1
+        days = cal[first:first + max(WINDOWS) + 1]
+        before = cal[pos[r.signal] + 1:first]
+        if len(known_path(have, before)) < len(before):
+            row["out"] = "a session missing before the fill"
+        elif len(days) <= max(WINDOWS):
+            row["out"] = "window past the end of the data"
+        elif not (path := known_path(have, days[:1])) or not path[0][0] > 0:
+            row["out"] = "no open after the fill session"
+        elif path[0][0] <= r.stop:
+            row["out"] = "opened at or under the loss point"
+        else:
+            risk = 1 - r.stop / path[0][0]
+            legs = [x for x in (_leg(bars.get(p, {}), days, risk) for p in peers.get((r.ticker, r.signal), [])) if x is not None]
+            if not legs:
+                row["out"] = "no similar stock with that open"
+                continue
+            row.update({"s_" + c: v for c, v in _leg(have, days, risk, r.stop).items()})
+            row.update({"p_" + c: v for c, v in pd.DataFrame(legs, columns=cols).astype(float).mean().items()})
+    names = ["out"] + ["s_" + c for c in cols] + ["p_" + c for c in cols]
+    return pd.concat([setups[["ticker", "signal", "atr20", "market", "sector"]], pd.DataFrame(rows, index=setups.index, columns=names)], axis=1)
+
+
+def compare(d: pd.DataFrame) -> Dict:
+    """The same setups in both averages (columns s, p, signal), with a 90% range of the mean difference: whole signal months resampled."""
+    if d.empty:
+        return {"n": 0, **dict.fromkeys(("setups", "similar", "diff", "lo", "hi"))}
+    diff = d.s - d.p
+    by = diff.groupby(d.signal.str[:7]).agg(["sum", "count"]).to_numpy(float)
+    pick = by[np.random.default_rng(1).integers(0, len(by), (RESAMPLES, len(by)))].sum(axis=1)
+    lo, hi = np.quantile(pick[:, 0] / pick[:, 1], [.05, .95])
+    return {"n": int(len(d)), "setups": float(d.s.mean()), "similar": float(d.p.mean()), "diff": float(diff.mean()), "lo": float(lo), "hi": float(hi)}
+
+
+def compared(pairs: pd.DataFrame, col: str, feature: Optional[str], spec: Dict) -> Dict:
+    d = pairs[["signal", "atr20", "market", "sector", "out"]].assign(s=pairs["s_" + col].astype(float), p=pairs["p_" + col].astype(float))
+    out = d.out.copy()
+    out[d.out.isna() & d.s.isna()] = "undecided"
+    out[d.out.isna() & d.s.notna() & d.p.isna()] = "no similar stock decided"
+    d = d[out.isna()]
+    res = {**compare(d), "left_out": {k: int(v) for k, v in out.value_counts().sort_index().items()}, "groups": {}}
+    if feature is not None:
+        res["groups"] = {g: compare(x) for g, x in d.groupby(_groups(feature, spec, d)) if g != "unknown"}
+    return res
 
 
 # ── Features and groups ──────────────────────────────────────────────────────
@@ -256,21 +349,26 @@ def fit(setups: pd.DataFrame, peers: pd.DataFrame, col: str, feature: Optional[s
 def build(path: Path = record.HISTORY_DB, out: Path = MODEL) -> Dict:
     conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     try:
-        setups, peers = evidence(conn)
+        bought = evidence(conn)
+        pairs = after_fill(conn, bought)
     finally:
         conn.close()
+    setups = bought[bought.left_out.isna()].reset_index(drop=True)
     model = {"built_at": datetime.now().isoformat(timespec="seconds"), "source": str(Path(path).name),
-             "rules": "research/minervini/odds.py docstring", "outcomes": {}}
+             "rules": "research/minervini/odds.py docstring", "bought": int(len(bought)), "setups": int(len(setups)),
+             "left_out": {k: int(v) for k, v in bought.left_out.value_counts().sort_index().items()},
+             "sector_known": int(setups.sector.notna().sum()), "outcomes": {}}
     for g, h in OUTCOMES:
         col = key(g, h)
-        wf = walk_forward(setups, col)
+        wf = walk_forward(setups, col, unknown_plain=True)
         feature = choose(wf)
-        m = fit(setups, peers, col, feature)
-        m.update(gain=g, window=h,
+        m = fit(setups, pd.DataFrame(columns=[col]), col, feature)          # no peers: compared apart, in after_fill
+        m.update(gain=g, window=h, undecided=int(setups[col].isna().sum()),
                  selection={f: {k: round(v, 3) if isinstance(v, float) else v for k, v in r.items()} for f, r in wf["features"].items()},
                  calibration=calibration(wf["preds"][feature]),
                  brier={"plain": float(np.mean([(p - y) ** 2 for p, y in wf["preds"][None]])),
-                        "chosen": float(np.mean([(p - y) ** 2 for p, y in wf["preds"][feature]]))})
+                        "chosen": float(np.mean([(p - y) ** 2 for p, y in wf["preds"][feature]]))},
+                 after_fill=compared(pairs, col, feature, m["spec"]))
         model["outcomes"][col] = m
     out.write_text(json.dumps(model, indent=1, default=float))
     return model
@@ -327,6 +425,8 @@ def issue_live(conn: sqlite3.Connection, model: Optional[Dict] = None) -> int:
         if (row["ticker"], row["signal"]) in have:
             continue
         row["market"] = trend.get(row["signal"])
+        if row.get("sector_source") != "xic":              # as in the history
+            row["sector"] = None
         for col, o in odds_for(model, row).items():
             m = model["outcomes"][col]
             conn.execute("INSERT OR IGNORE INTO odds VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)",
@@ -338,21 +438,32 @@ def issue_live(conn: sqlite3.Connection, model: Optional[Dict] = None) -> int:
 
 def score_live(conn: sqlite3.Connection) -> int:
     """Score every issued outcome whose result is known: the setup filled and the target or loss point decided it, or its
-    window has passed. A setup that never filled is scored as not applicable (result -1)."""
+    window has passed. A setup that never filled is scored as not applicable (result -1). A result is never changed, so a
+    session the name lacks (of the `market` table's) is waited for: before the fill, or before the order's end, it can make
+    the state itself wrong."""
     conn.executescript(ODDS_SCHEMA)
-    todo = conn.execute("SELECT DISTINCT o.ticker, o.signal, s.state, s.fill_date, s.fill_price, s.stop FROM odds o "
+    todo = conn.execute("SELECT DISTINCT o.ticker, o.signal, s.state, s.fill_date, s.fill_price, s.stop, s.pivot FROM odds o "
                         "JOIN setups s USING (ticker, signal) WHERE o.result IS NULL").fetchall()
     now = datetime.now().isoformat(timespec="seconds")
     n = 0
-    for t, signal, state, fill_date, fill_price, stop in todo:
+    cal = _sessions(conn)
+    for t, signal, state, fill_date, fill_price, stop, pivot in todo:
+        have = {d: (o, h, l) for d, o, h, l in conn.execute("SELECT date, open, high, low FROM bars WHERE ticker = ? AND date > ?", (t, signal))}
+        days = [d for d in cal if d > signal]
         if state in ("expired", "ran"):
+            order = known_path(have, days[:mm.WEEK])
+            ran = state == "ran" and any(x[0] > mm.DEFAULT.chase * pivot for x in order)     # decided within what is known
+            if len(order) < mm.WEEK and not ran:
+                continue
             res = {k: -1 for k in (key(g, h) for g, h in OUTCOMES)}
         elif fill_date is None:
             continue
         else:
-            d = conn.execute("SELECT high, low FROM bars WHERE ticker = ? AND date >= ? ORDER BY date LIMIT ?",
-                             (t, fill_date, max(WINDOWS) + 1)).fetchall()
-            res = touches([x[0] for x in d], [x[1] for x in d], fill_price, stop)
+            before = days[:days.index(fill_date)] if fill_date in days else None
+            if before is None or len(known_path(have, before)) < len(before):
+                continue
+            d = known_path(have, days[days.index(fill_date):][:max(WINDOWS) + 1])
+            res = touches([x[1] for x in d], [x[2] for x in d], fill_price, stop)
         for col, v in res.items():
             if v is not None:
                 conn.execute("UPDATE odds SET result = ?, scored = ? WHERE ticker = ? AND signal = ? AND outcome = ? AND result IS NULL",
@@ -389,12 +500,13 @@ def basis(o: Dict[str, Dict]) -> str:
     return f"{n} of {only[1]} {GROUP_WORDS.get(only[0], only[0])}" if only else n
 
 
-def email_lines(o: Dict[str, Dict], lead: str = "if bought") -> List[str]:
-    lines = [f"  ODDS         {lead}, the gain is reached before the loss point, in the entry session or the next 5 / 10 ({basis(o)}; similar stocks in brackets):"]
+def email_lines(o: Dict[str, Dict], lead: str = "if bought", similar: bool = True) -> List[str]:
+    """similar: the similar stocks' rate in brackets (the breakout scan's; for a setup the two are not comparable)."""
+    lines = [f"  ODDS         {lead}, the gain is reached before the loss point, in the entry session or the next 5 / 10 ({basis(o)}{'; similar stocks in brackets' if similar else ''}):"]
     for h in WINDOWS:
         cells = [o.get(key(g, h)) for g in GAINS]
         lines.append(f"               entry + {h:>2} sessions: " + "  ".join(
-            f"+{round(g * 100)}% {c['p']:.0%}" + (f" ({c['peer_p']:.0%})" if c.get("peer_p") is not None else "")
+            f"+{round(g * 100)}% {c['p']:.0%}" + (f" ({c['peer_p']:.0%})" if similar and c.get("peer_p") is not None else "")
             for g, c in zip(GAINS, cells) if c))
     return lines
 
@@ -415,15 +527,20 @@ def report(model: Dict) -> None:
     print(f"model built {model['built_at']} from {model['source']}")
     for col, m in model["outcomes"].items():
         a = m["all"]
+        peers = f"peers {a['peer_p']:.1%} (n={a['peer_n']}); " if a.get("peer_p") is not None else ""
         print(f"\n+{m['gain']:.0%} within {m['window']} sessions: setups {a['p']:.1%} ({a['lo']:.1%}-{a['hi']:.1%}, n={a['n']}), "
-              f"peers {a['peer_p']:.1%} (n={a['peer_n']}); feature used: {m['feature'] or 'none'}; "
+              f"{peers}feature used: {m['feature'] or 'none'}; "
               f"Brier out-of-sample plain {m['brier']['plain']:.4f}, chosen {m['brier']['chosen']:.4f}")
         for f, r in m["selection"].items():
             print(f"   {f:10s} gain {r['gain']:+.2f}  better in {r['years_better']}/{r['years']} years")
         if m["feature"]:
             for g, st in m["groups"].items():
-                print(f"   {g:24s} {st['p']:.1%} ({st['lo']:.1%}-{st['hi']:.1%}, n={st['n']})  peers {st['peer_p'] if st['peer_p'] is None else format(st['peer_p'], '.1%')}")
+                print(f"   {g:24s} {st['p']:.1%} ({st['lo']:.1%}-{st['hi']:.1%}, n={st['n']})" + ("" if st["peer_p"] is None else f"  peers {st['peer_p']:.1%}"))
         print("   calibration: " + ", ".join(f"{c['predicted']:.0%}->{c['happened']:.0%} (n={c['n']})" for c in m["calibration"]))
+        x = m.get("after_fill")
+        if x and x["n"]:
+            print(f"   both bought at the open after the fill session (n={x['n']}): setups {x['setups']:.1%}, similar stocks {x['similar']:.1%}, "
+                  f"difference {x['diff'] * 100:+.1f} points ({x['lo'] * 100:+.1f}..{x['hi'] * 100:+.1f})")
 
 
 def main(argv: Optional[List[str]] = None) -> int:

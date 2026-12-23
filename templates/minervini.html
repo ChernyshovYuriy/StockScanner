@@ -61,7 +61,7 @@
         <th title="Since the entry, before costs: at the last close, or at the exit">Result</th>
         <th title="12-month strength against the other stocks">Rank</th>
         <th title="Sessions since the entry high was made, when found">Rest</th>
-        <th title="If bought: how often a past setup like it reached +2 / +3 / +5 / +10% before its loss point, within the fill session and the next 5. Hover a number for its range, the cases behind it and similar stocks' rate.">Odds, 5 sessions<br><small>+2 · +3 · +5 · +10%</small></th>
+        <th title="If bought: how often a past setup like it reached +2 / +3 / +5 / +10% before its loss point, within the fill session and the next 5. Hover a number for its range and the cases behind it.">Odds, 5 sessions<br><small>+2 · +3 · +5 · +10%</small></th>
         <th title="The same within the fill session and the next 10">Odds, 10 sessions<br><small>+2 · +3 · +5 · +10%</small></th>
       </tr>
     </thead>
@@ -97,26 +97,46 @@
   <p class="banner banner-info">
     Each odds number is the share of past setups like this one (every Canadian setup since 2011 that the live rule would have emailed and that was bought)
     that touched the gain before the loss point, counting the fill session and the next 5 or 10. A day that touched both counts as the loss point.
-    Setups are compared by volatility (20-day average range, in thirds), the only trait that improved the odds on years it was not fitted on;
-    market trend did not. "Similar stocks" are 10 strong-trend stocks of the same day and volatility, bought at the next open with a loss point as far below.
+    Setups are compared by volatility (20-day average range, in thirds), the trait that most improved the odds on years it was not fitted on;
+    sector also passed on four of the eight, with smaller gains; market trend did not. The trait was chosen and calibrated on the same years; the live record below is the independent check.
     The odds are what happened, not a forecast of a gain after costs: a gain touched intraday may not be sold there. Nothing here places an order.
   </p>
   <div class="table-wrap">
   <table class="mv-odds-table">
-    <thead><tr><th>Gain before the loss point</th><th>Setups</th><th>Similar stocks</th><th>Past cases</th>
+    <thead><tr><th>Gain before the loss point</th><th>Setups</th><th>Past cases</th>
       <th title="Out-of-sample: predicted odds in five groups → how often it happened">Calibration (said → happened)</th></tr></thead>
     <tbody>
       {% for o in odds_info.rows %}
       <tr><td>+{{ o.gain }}%, entry session + {{ o.window }}</td><td>{{ '%.0f%%' | format(o.p * 100) }}</td>
-        <td>{{ '%.0f%%' | format(o.peer_p * 100) if o.peer_p is not none else '—' }}</td><td>{{ '{:,}'.format(o.n) }}</td><td>{{ o.calibration }}</td></tr>
+        <td>{{ '{:,}'.format(o.n) }}</td><td>{{ o.calibration }}</td></tr>
       {% endfor %}
     </tbody>
   </table>
   </div>
-  <p class="stat">Live record of the odds shown here (stored the first evening a setup is seen, scored once known):
+  <p class="stat">Live record of the odds shown here (stored the first evening a setup is seen, scored once known; it can span more than one version of the model):
     {% if odds_info.forward %}{% for f in odds_info.forward %}+{{ f.gain }}%/{{ f.window }}: said {{ '%.0f%%' | format(f.predicted * 100) }}, happened {{ '%.0f%%' | format(f.happened * 100) }} (n={{ f.n }}){% if not loop.last %}; {% endif %}{% endfor %}
     {% else %}none scored yet.{% endif %}
     Model built {{ odds_info.built_at }}.</p>
+  {% if odds_info.after %}
+  <h2>Setups against similar stocks</h2>
+  <p class="banner banner-info">
+    Is it the setup, or would any strong stock have done as well? Here each past setup and up to 10 strong-trend stocks of the same day and nearest volatility are all bought
+    at the same moment, the open after the setup's entry day, with a loss point equally far below. The 90% range of the difference includes zero for
+    {{ odds_info.after_zero }} of the {{ odds_info.after | length }} gains{% if odds_info.after_zero %}: there the lead can be chance{% endif %}. These numbers are not the odds above: they leave out the entry day,
+    so they do not say whether buying at the entry price is better. This comparison was chosen after an earlier, unfair one had been seen.
+  </p>
+  <div class="table-wrap">
+  <table class="mv-odds-table">
+    <thead><tr><th>Gain before the loss point, from the open after the entry day</th><th>Setups</th><th>Similar stocks</th><th>Difference, points (90% range)</th><th>Setups compared</th></tr></thead>
+    <tbody>
+      {% for a in odds_info.after %}
+      <tr><td>+{{ a.gain }}%, that day + {{ a.window }}</td><td>{{ '%.1f%%' | format(a.setups * 100) }}</td><td>{{ '%.1f%%' | format(a.similar * 100) }}</td>
+        <td>{{ '%+.1f' | format(a.diff * 100) }} ({{ '%+.1f' | format(a.lo * 100) }} to {{ '%+.1f' | format(a.hi * 100) }})</td><td>{{ '{:,}'.format(a.n) }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
   {% endif %}
 {% endblock %}
 

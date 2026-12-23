@@ -65,3 +65,18 @@ the better mean net per trade in A (to 2018-11-30); B and C reported. Its number
   snapshot of the setups in play; one email per new event (near = within 1% of the entry, entry hit, +3%, +5%, loss
   point), ticker in the subject, odds in the body. 0.5% was considered: a median setup moves ~0.9% an hour (20-day
   ATR ~2.3% a day), so a 0.5% band would often be jumped over between checks. Alerts only; the evening scan stays the record.
+- **Odds model corrected (2026-12-23; planned and reviewed with Codex, approved by the owner).** Rules fixed before the new odds were seen:
+  sessions are the `market` table's and nothing is read past one the name lacks; a test year trains only on setups whose window (fill + 10) was over
+  before it (93 had trained their own test year); sectors only from an XIC file of the two months before; unknown values tested as deployed; the fill
+  session is no longer a feature (unknown when the odds are given). 2,055 filled setups, 2,041 used (9 lack a session before the fill, 5 windows are cut).
+  Setups' odds before -> after, 5 sessions: 58.8 -> 58.9, 43.1 -> 43.2, 25.3 -> 25.3, 7.2 -> 7.3%; 10: 67.6 -> 67.8, 54.8 -> 54.9, 36.6 -> 36.6, 13.1 -> 13.3%.
+  Volatility again chosen on all eight; sector passes four, with smaller gains; market trend none. Brier +5%/5: 0.1770 against 0.1936 plain (was 0.1764 against 0.1933); calibration alike.
+- **The similar-stocks comparison was unfair and is replaced (2026-12-23).** The peer rates above (54/39/19/5%, 63/51/31/10%) are of the peers of ALL
+  setups, against filled setups only; peers of filled setups had 59.5% for +2%/5, of unfilled ones 48.1% (an association with later fills; it does not
+  measure the bias). Peers of filled setups alone would be unfair the other way: they are bought before the rise that fills the setup. Now, chosen after
+  seeing this: all bought at the open after the fill session, same loss distance, same setups in both averages, peers averaged per setup, 90% range from
+  signal months resampled (2,000, seed 1). Lead in points, 5 sessions: +1.1 (-0.5..+2.8), +0.7 (-1.0..+2.5), +1.1 (-0.3..+2.5), +0.7 (-0.0..+1.5);
+  10: +0.6 (-1.0..+2.4), +0.5 (-1.4..+2.5), +1.3 (-0.4..+3.0), +0.5 (-0.5..+1.5), 1,996-2,011 setups: every range includes zero. It leaves the fill
+  session out, so it says nothing on buying at the pivot itself. The bracketed peer rate is gone from the emails and tooltips (stored rows keep it).
+- **Live scoring waits (2026-12-23).** `score_live()` stops at a session the name lacks, and scores nothing while one before the fill, or before the
+  order's end, is missing: a result is never changed. Replayed on a copy of the live database: all 192 rows the same.

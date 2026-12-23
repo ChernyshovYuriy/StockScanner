@@ -85,7 +85,7 @@ def block(r: Dict, bar, evs: List[Tuple[str, float, str]], issued: Optional[Dict
              f"  +3% / +5%    {entry * 1.03:,.2f} / {entry * 1.05:,.2f}   (take profit of the method: {r['target']:,.2f}, +20%)",
              f"  FOUND        {r['signal']}"]
     if issued:
-        lines += odds.email_lines(issued)
+        lines += odds.email_lines(issued, similar=False)
     return "\n".join(lines)
 
 

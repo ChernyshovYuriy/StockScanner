@@ -126,7 +126,7 @@ def test_the_email_carries_the_odds(tmp_path):
                       "VALUES ('A.TO', '2026-12-03', ?, ?, ?, .42, .39, .45, 683, .34, 'volatility', 'high', 0)", (odds.key(g, h), g, h))
     c.close()
     _, m = go(tmp_path, {"A.TO": bar(98, 99.5, 99.6)})
-    assert "ODDS" in m.sent[0][1] and "683 past setups of high volatility" in m.sent[0][1] and "+5% 42% (34%)" in m.sent[0][1]
+    assert "ODDS" in m.sent[0][1] and "683 past setups of high volatility" in m.sent[0][1] and "+5% 42%" in m.sent[0][1] and "(34%)" not in m.sent[0][1]
 
 
 def test_near_is_judged_on_the_current_price_not_the_days_high(tmp_path):
