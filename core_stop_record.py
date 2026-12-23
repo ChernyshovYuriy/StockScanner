@@ -168,6 +168,18 @@ def compare(path: Path = DB, core: Path = CORE_DB) -> List[Dict]:
     return out
 
 
+def _robustness(diff: List[float], freed: float) -> List[str]:
+    """The rule's total difference after two more XIU sides on the freed cash (conservative: both paths sell the stock
+    once and end in XIU), and without the trade that moves it furthest its own way."""
+    if not diff:
+        return ["no early exits: no cost figures yet", "no early exits: no largest-trade figure yet"]
+    total = sum(diff)
+    largest = max(diff, key=lambda d: d if total > 0 else -d if total < 0 else abs(d))
+    return [f"difference {total:+.2f}; after XIU costs of 2 bps a side {total - freed * 4 / 1e4:+.2f}, "
+            f"of 4 bps {total - freed * 8 / 1e4:+.2f}",
+            f"without its largest trade {total - largest:+.2f}"]
+
+
 def report(path: Path = DB, core: Path = CORE_DB) -> int:
     if not Path(path).exists():
         print("nothing recorded yet")
@@ -188,6 +200,9 @@ def report(path: Path = DB, core: Path = CORE_DB) -> int:
         for k, name in (("rule", "15-min"), ("rule_hourly", "hourly")):
             diff = [r[k] - r["live"] for r in group if r[k + "_exit"]]
             print(f"  {name}: sold {len(diff)} early, {sum(x > 0 for x in diff)} better and {sum(x < 0 for x in diff)} worse than the live exit")
+            if title.startswith("CLOSED"):
+                for line in _robustness(diff, sum(r[k + "_exit"][1] * r["shares"] for r in group if r[k + "_exit"])):
+                    print(f"    {line}")
     n = sum(r["counts"] and r["closed"] for r in rows)
     print(f"\n{n} of {JUDGE_AFTER} closed trades needed before judging the rule." if n < JUDGE_AFTER else f"\n{n} closed trades: enough to judge the 15-minute row.")
     return 0

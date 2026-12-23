@@ -111,3 +111,24 @@ def test_the_core_database_is_never_changed(book):
 def test_hourly_keeps_the_first_scan_of_each_hour():
     at = lambda h, m: (datetime(2026, 12, 16, h, m, tzinfo=TSX_TZ), 1.0, 1.0)
     assert [s[0].strftime("%H:%M") for s in csr.hourly([at(10, 0), at(10, 15), at(10, 45), at(11, 0), at(11, 30)])] == ["10:00", "11:00"]
+
+
+def test_closed_group_shows_costs_and_the_total_without_its_largest_trade(book, capsys):
+    hold(book[1])
+    tick(book, "2026-12-16 10:00", 102)
+    tick(book, "2026-12-16 10:30", 99.5)
+    sell(93, "2026-12-16 15:50")
+    csr.report(*book)
+    out = capsys.readouterr().out
+    # -5 instead of -70; freed 995
+    assert "difference +65.00; after XIU costs of 2 bps a side +64.60, of 4 bps +64.20\n" in out
+    assert "without its largest trade +0.00\n" in out
+    assert "no early exits: no cost figures yet" in out   # the hourly row never sold
+
+
+def test_largest_trade_is_the_one_that_moves_the_total_its_own_way():
+    left = lambda diff: float(csr._robustness(diff, 0)[1].rsplit(" ", 1)[1])
+    assert left([50, 10, -30]) == -20
+    assert left([-50, -10]) == -10
+    assert left([-50, 10, 5]) == 15
+    assert left([20, -5, -15]) == -20
