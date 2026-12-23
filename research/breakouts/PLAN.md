@@ -196,3 +196,9 @@ within a few points. Issued once per breakout, scored each evening (forward reco
 **2026-12-06: /breakouts tab (owner's request).** The last 12 sessions' breakouts (10 until 2026-12-23, which cut the follow-up off before its result), each followed as the published
 trade for 10 sessions (`follow.py`, written by the evening scan: entry at the next open, Last Full Day low, +3/+5/+10%
 touched, best, result), with the odds and how they are made; live intraday prices between the open and the scan.
+
+**2026-12-23: missing bars, splits and failed steps.** After Yahoo published the 2026-12-22 bars without a close. A name's bar that comes
+late is searched for up to 5 sessions (found late, `late` odds); without its breakout's bar a name that stays over the line is found on the next
+day instead, and the late bar then adds a second record. Follow-up and scoring stop at a session the name lacks (status `gap`) and wait for it. After a
+split the loss point is multiplied by the change of the breakout day's close if a low of the pattern moved alike, else `restated`, not scored. Bars
+file, odds and follow-up are retried (`steps`). The odds model's history still uses the next available bar.

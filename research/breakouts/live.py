@@ -44,9 +44,12 @@ CLOSE_HOUR = 16.5                # bars are taken as final half an hour after th
 KEEP_DOLLAR = 500_000.0          # below this 20-day dollar volume a name is only looked at in rotation
 ROTATE = 100
 CATCH_UP = 5                     # sessions an earlier missed scan is made up for
+HOLIDAYS_FROM = date(2026, 1, 1)  # time_utils.TSX_HOLIDAYS begins here
 AGAIN = 60                       # an earlier breakout of the name within this many sessions is mentioned
+FOLLOW_DAYS = 45                 # a breakout this recent keeps its name in the scan until its outcomes are known
 GONE_DAYS = 14                   # a name without data this long is dropped from the liquid ones
 MIN_FRESH = 0.90                 # share of liquid names whose bars must reach the session
+STEPS = ("bars", "odds", "follow")  # what follows a scan, each retried until done (after_scan)
 NEED = DEFAULT.max_bars + AGAIN + CATCH_UP + 2 * DEFAULT.pivot + 2          # bars the detector can look at
 
 BARS = ROOT / "cache" / "breakout_bars.pkl"       # the last scanned session's bars, for research/minervini/scan.py
@@ -72,6 +75,9 @@ def connect(path: Path = DB) -> sqlite3.Connection:
             line REAL, confirm REAL, tests INTEGER, bars INTEGER, depth REAL, lfd_low REAL, target REAL, vol_x REAL, day_ret REAL,
             atr REAL, previous TEXT, emailed INTEGER NOT NULL DEFAULT 0, found_at TEXT NOT NULL, PRIMARY KEY (ticker, date));
         CREATE TABLE IF NOT EXISTS runs (session TEXT PRIMARY KEY, finished_at TEXT NOT NULL, scanned INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS steps (session TEXT NOT NULL, step TEXT NOT NULL, done_at TEXT NOT NULL, PRIMARY KEY (session, step));
+        CREATE TABLE IF NOT EXISTS progress (ticker TEXT PRIMARY KEY, complete_to TEXT NOT NULL, last_hole TEXT);
+        CREATE TABLE IF NOT EXISTS counted (ticker TEXT PRIMARY KEY, session TEXT NOT NULL);
     """)
     return conn
 
@@ -90,11 +96,52 @@ def session_at(now: datetime) -> date:
     return day
 
 
+def held(conn: sqlite3.Connection) -> Set[str]:
+    """Names with a missing session that the next scan still looks for: the hole itself can push one under KEEP_DOLLAR."""
+    last = max(finished(conn), default=None)
+    if last is None:
+        return set()
+    day = date.fromisoformat(last)
+    for _ in range(CATCH_UP - 2):
+        day = previous_trading_day(day)
+    return {r[0] for r in conn.execute("SELECT p.ticker FROM progress p JOIN names n ON n.ticker = p.ticker WHERE n.tried = ? AND n.dollar > 0 "
+                                       "AND p.last_hole >= ?", (last, day.isoformat()))}
+
+
+def followed(conn: sqlite3.Connection) -> Set[str]:
+    """Names of recent breakouts whose follow-up or odds still wait for bars."""
+    last = max(finished(conn), default=None)
+    if last is None:
+        return set()
+    first = (date.fromisoformat(last) - timedelta(days=FOLLOW_DAYS)).isoformat()
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    out: Set[str] = set()
+    if "follow" in tables:
+        out |= {r[0] for r in conn.execute("SELECT b.ticker FROM breakouts b LEFT JOIN follow f ON f.ticker = b.ticker AND f.date = b.date WHERE b.date >= ? "
+                                           f"AND (f.status IS NULL OR f.status IN ({', '.join('?' * len(follow.UNFINISHED))}))", (first, *follow.UNFINISHED))}
+    if "odds" in tables:
+        out |= {r[0] for r in conn.execute("SELECT ticker FROM odds WHERE signal >= ? AND result IS NULL", (first,))}
+    return out
+
+
+def active_names(conn: sqlite3.Connection, seed: List[str]) -> Set[str]:
+    """The names looked at every evening."""
+    known = dict(conn.execute("SELECT ticker, dollar FROM names"))
+    return ({t for t, d in known.items() if d is not None and d >= KEEP_DOLLAR} | {t for t in seed if known.get(t) is None}
+            | held(conn) | followed(conn))
+
+
+def complete_to(conn: sqlite3.Connection) -> Dict[str, str]:
+    """{name tried in the last finished scan: the last session up to which its bars had no hole then}."""
+    last = max(finished(conn), default="")
+    return dict(conn.execute("SELECT n.ticker, COALESCE(p.complete_to, n.seen) FROM names n LEFT JOIN progress p ON p.ticker = n.ticker "
+                             "WHERE n.tried = ? AND n.seen IS NOT NULL", (last,)))
+
+
 def choose(conn: sqlite3.Connection, seed: List[str], full: List[str]) -> List[str]:
     """Liquid names first, then the ROTATE others looked at longest ago (never first)."""
     known = {t: (d, tried) for t, d, tried in conn.execute("SELECT ticker, dollar, tried FROM names")}
-    liquid = {t for t, (d, _) in known.items() if d is not None and d >= KEEP_DOLLAR}
-    active = liquid | {t for t in seed if t not in known or known[t][0] is None}
+    active = active_names(conn, seed)
     rest = sorted((set(full) | set(known)) - active, key=lambda t: (known[t][1] if t in known else "", t))
     return [t for t in sorted(active) + rest[:ROTATE] if t != XIU]
 
@@ -119,10 +166,10 @@ def dollar_volume(d: pd.DataFrame, cal: pd.DatetimeIndex, day: pd.Timestamp) -> 
 
 def find(d: pd.DataFrame, cal: pd.DatetimeIndex, days: List[pd.Timestamp]) -> List[Dict]:
     """Eligible breakouts on `days` from one name's bars up to the session."""
-    if len(d) < MIN_HISTORY or d["Close"].iloc[-(len(days) + 1):].max() < MIN_PRICE:
+    if not days or len(d) < MIN_HISTORY or not d["Close"].loc[days[0]:].max() >= MIN_PRICE:
         return []
     tail = d.iloc[-NEED:]
-    first = cal[max(0, len(cal) - AGAIN - len(days))]
+    first = cal[max(0, len(cal) - AGAIN - CATCH_UP - 1)]
     hits = [(tail.index[b.bar], b) for b in scan(tail) if tail.index[b.bar] >= first]
     out = []
     for day, b in hits:
@@ -131,7 +178,7 @@ def find(d: pd.DataFrame, cal: pd.DatetimeIndex, days: List[pd.Timestamp]) -> Li
             continue
         f = stock_features(d, k, b.level, k - b.bars, b.low, b.target, b.lfd_low)
         slope = slope200(d["Close"].to_numpy(float), k)
-        before = [x for x, _ in hits if x < day and 0 < cal.get_loc(day) - cal.searchsorted(x) <= AGAIN]
+        before = [x for x, _ in hits if x < day and 0 < cal.searchsorted(day) - cal.searchsorted(x) <= AGAIN]
         out.append({"date": day.date().isoformat(), "rising": None if np.isnan(slope) else int(slope > 0), "slope200": float(slope),
                     "close": b.close, "line": float(b.level), "confirm": float(b.confirm), "tests": b.tests, "bars": b.bars,
                     "depth": float(f["depth"]), "lfd_low": b.lfd_low, "target": float(b.target), "vol_x": float(f["vol_x"]),
@@ -146,9 +193,33 @@ def yahoo(tickers: List[str]) -> Dict[str, pd.DataFrame]:
     return LiveDataProvider().download_batch_with_reasons(tickers, period=PERIOD, interval="1d", auto_adjust=False)[0]
 
 
-def scan_all(names: List[str], session: date, done: List[str], known_liquid: Set[str], fetch: Fetch, pacer: Pacer, progress=print
-             ) -> Tuple[List[Dict], Dict[str, Optional[float]], Dict[str, pd.DataFrame]]:
-    """(breakouts of the sessions not scanned yet, {name: 20-day dollar volume, None without data}, bars). Stops if Yahoo refuses."""
+def sessions(bars: Dict[str, pd.DataFrame]) -> pd.DatetimeIndex:
+    """XIU's dates, plus those XIU lacks but at least half of the names (that began before) have."""
+    cal = bars[XIU].index
+    others = [d.index for t, d in bars.items() if t != XIU and len(d)]
+    if not others:
+        return cal
+    held = pd.Series(np.concatenate([x[1:].to_numpy() for x in others])).value_counts()
+    first = np.sort([x[0].to_datetime64() for x in others])
+    extra = [day for day, n in held.items() if day > cal[0] and day not in cal and n >= max(1, np.searchsorted(first, day.to_datetime64()) / 2)]
+    return cal.union(pd.DatetimeIndex(extra))
+
+
+def known_sessions(cal: pd.DatetimeIndex, first: date, session: date) -> pd.DatetimeIndex:
+    """`cal` plus every trading day of time_utils from `first` to `session`: a session nobody has a bar for is still one
+    (a closure that was not planned belongs in TSX_HOLIDAYS)."""
+    days = [d.date() for d in pd.bdate_range(max(first, HOLIDAYS_FROM), session)]
+    return cal.union(pd.DatetimeIndex([pd.Timestamp(d) for d in days if last_trading_day_on_or_before(d) == d]))
+
+
+def recent(cal: pd.DatetimeIndex, session: date) -> pd.DatetimeIndex:
+    """The last CATCH_UP known sessions: the ones a late bar is still looked at for."""
+    return known_sessions(cal, session - timedelta(days=30), session)[-CATCH_UP:]
+
+
+def download(names: List[str], session: date, known_liquid: Set[str], fetch: Fetch, pacer: Pacer, progress=print
+             ) -> Tuple[Dict[str, Optional[float]], Dict[str, pd.DataFrame]]:
+    """({name: 20-day dollar volume, None without data}, bars). Stops if Yahoo refuses; NotNow if too few names have the session."""
     def get(chunk):
         pacer.wait(len(chunk))
         return fetch(chunk)
@@ -157,13 +228,9 @@ def scan_all(names: List[str], session: date, done: List[str], known_liquid: Set
     if x is None or x.empty:
         raise YahooBlocked("no benchmark bars at the start")
     bars = {XIU: clean(x, session)}
-    cal = bars[XIU].index
     last = pd.Timestamp(session)
-    if cal[-1] != last:
+    if bars[XIU].empty or bars[XIU].index[-1] != last:
         raise NotNow(f"{XIU} has no bar for {session} yet")
-    since = pd.Timestamp(max([s for s in done if s < session.isoformat()], default=cal[-2].date().isoformat()))
-    days = list(cal[cal > since][-CATCH_UP:])
-    found, dollars, liquid, fresh = [], {}, 0, 0
     for i in range(0, len(names), CHUNK):
         chunk = names[i:i + CHUNK]
         data = get(chunk)
@@ -171,19 +238,62 @@ def scan_all(names: List[str], session: date, done: List[str], known_liquid: Set
             raise YahooBlocked(f"no bars at name {i} of {len(names)}")
         for t in chunk:
             d = clean(data[t], session) if t in data else None
-            if d is None or d.empty:
-                dollars[t] = None
-                liquid += t in known_liquid
-                continue
-            bars[t] = d
-            dollars[t] = dollar_volume(d, cal, last)
-            if dollars[t] >= MIN_DOLLAR:
-                liquid, fresh = liquid + 1, fresh + (d.index[-1] == last)
-            found += [{"ticker": t, **r} for r in find(d, cal, days)]
+            if d is not None and len(d):
+                bars[t] = d
         progress(f"{min(i + CHUNK, len(names))}/{len(names)}")
-    if not liquid or fresh / liquid < MIN_FRESH:
-        raise NotNow(f"only {fresh} of {liquid} liquid names have a bar for {session}")
+    cal = sessions(bars)
+    dollars = {t: dollar_volume(bars[t], cal, last) if t in bars else None for t in names}
+    liquid = [t for t in names if t in known_liquid or (dollars[t] or 0) >= MIN_DOLLAR]
+    stale = [t for t in liquid if t not in bars or bars[t].index[-1] != last]
+    if not liquid or 1 - len(stale) / len(liquid) < MIN_FRESH:
+        raise NotNow(f"only {len(liquid) - len(stale)} of {len(liquid)} liquid names have a bar for {session}")
+    if stale:
+        progress(f"{len(stale)} of {len(liquid)} liquid names have no bar for {session}: {', '.join(stale[:10])}")
+    return dollars, bars
+
+
+def scan_all(names: List[str], session: date, done: List[str], known_liquid: Set[str], fetch: Fetch, pacer: Pacer, progress=print,
+             complete: Optional[Dict[str, str]] = None) -> Tuple[List[Dict], Dict[str, Optional[float]], Dict[str, pd.DataFrame]]:
+    """(breakouts of the sessions not scanned yet, {name: 20-day dollar volume, None without data}, bars). Stops if Yahoo refuses.
+    A name in `complete` (complete_to()) is also searched on the recent sessions after its date: a bar may have come late."""
+    dollars, bars = download(names, session, known_liquid, fetch, pacer, progress)
+    cal = sessions(bars)
+    window = recent(cal, session)
+    nobody = [d.date().isoformat() for d in window if d not in cal]
+    if nobody:
+        progress(f"XIU and most names have no bar for {', '.join(nobody)}")
+    since = max([s for s in done if s < session.isoformat()], default=window[-2].date().isoformat())
+    found = []
+    for t in names:
+        if t in bars:
+            after = pd.Timestamp(min(since, (complete or {}).get(t, since)))
+            found += [{"ticker": t, **r} for r in find(bars[t], cal, list(window[window > after]))]
     return found, dollars, bars
+
+
+def progress_of(bars: Dict[str, pd.DataFrame], active: Set[str], complete: Dict[str, str], names: List[str], session: date) -> Dict[str, Optional[Tuple[str, Optional[str]]]]:
+    """{active name: (last session up to which it has no hole, its latest missing session or None)}; None for the others, whose
+    row goes. The first date never moves back, and holes older than CATCH_UP sessions are given up."""
+    known = known_sessions(sessions(bars), session - timedelta(days=30), session)
+    out: Dict[str, Optional[Tuple[str, Optional[str]]]] = {t: None for t in names if t not in active}
+    for t in set(names) & active:
+        if t not in bars:                                # nothing downloaded: the session is missing, the rest is as it was
+            if t in complete:
+                out[t] = (complete[t], session.isoformat())
+            continue
+        holes = [x for x in known[-CATCH_UP:] if x > bars[t].index[0] and x not in bars[t].index]
+        to = known[known < holes[0]][-1] if holes else known[-1]
+        prev = complete.get(t, known[-2].date().isoformat())
+        out[t] = (max(prev, to.date().isoformat()), holes[-1].date().isoformat() if holes else None)
+    return out
+
+
+def read_bars(path: Path, session: date) -> Optional[Dict[str, pd.DataFrame]]:
+    try:
+        got = pd.read_pickle(path)
+        return got["bars"] if got["session"] == session.isoformat() else None
+    except Exception:
+        return None
 
 
 def save_bars(session: date, bars: Dict[str, pd.DataFrame], path: Path) -> None:
@@ -193,7 +303,8 @@ def save_bars(session: date, bars: Dict[str, pd.DataFrame], path: Path) -> None:
     tmp.replace(path)
 
 
-def save(conn: sqlite3.Connection, session: date, found: List[Dict], dollars: Dict[str, Optional[float]], now: datetime) -> None:
+def save(conn: sqlite3.Connection, session: date, found: List[Dict], dollars: Dict[str, Optional[float]], now: datetime,
+         progress: Optional[Dict[str, Optional[Tuple[str, Optional[str]]]]] = None, counted: Optional[Set[str]] = None) -> None:
     stamp = now.isoformat(timespec="seconds")
     with conn:
         day, gone = session.isoformat(), (session - timedelta(days=GONE_DAYS)).isoformat()
@@ -203,6 +314,15 @@ def save(conn: sqlite3.Connection, session: date, found: List[Dict], dollars: Di
             else:                        # a passing failure must not drop a name; one gone for weeks is dropped
                 conn.execute("INSERT INTO names VALUES (?, NULL, NULL, ?) ON CONFLICT (ticker) DO UPDATE SET tried = excluded.tried, "
                              "dollar = CASE WHEN seen >= ? THEN dollar END", (t, day, gone))
+        for t, p in (progress or {}).items():
+            if p is None:
+                conn.execute("DELETE FROM progress WHERE ticker = ?", (t,))
+            else:
+                conn.execute("INSERT INTO progress VALUES (?, ?, ?) ON CONFLICT (ticker) DO UPDATE SET complete_to = excluded.complete_to, "
+                             "last_hole = excluded.last_hole", (t, *p))
+        if counted is not None:
+            conn.execute("DELETE FROM counted")
+            conn.executemany("INSERT INTO counted VALUES (?, ?)", [(t, day) for t in sorted(counted)])
         for r in found:
             cols = ", ".join(r)
             conn.execute(f"INSERT OR IGNORE INTO breakouts ({cols}, found_at) VALUES ({', '.join('?' * len(r))}, ?)", [*r.values(), stamp])
@@ -237,7 +357,7 @@ def message(rows: pd.DataFrame, session: date, issued: Optional[Dict] = None) ->
     names = ", ".join(up["ticker"]) + (f" (+{tail} not rising)" if len(up) and tail else "") or f"{tail} not rising"
     parts = []
     for day, g in rows.groupby("date", sort=False):
-        late = "" if day == session.isoformat() else "  (found late: an earlier scan was missed)"
+        late = "" if day == session.isoformat() else "  (found late: an earlier scan was missed or lacked its price)"
         parts.append(f"=== {day}{late} ===\n\n" + "\n\n".join(describe(r, issued.get((r.ticker, r.date))) for r in g.itertuples()))
     return f"{SUBJECT} {session}: {names}", "\n\n".join(parts) + "\n\n" + RECORD + "\n"
 
@@ -249,6 +369,83 @@ def full_list() -> List[str]:
     return candidate_tickers(load_tickers(MOMENTUM_RAW_TICKERS_URL))
 
 
+def step(conn: sqlite3.Connection, session: date, name: str) -> None:
+    conn.execute("INSERT OR REPLACE INTO steps VALUES (?, ?, ?)", (session.isoformat(), name, market_now().isoformat(timespec="seconds")))
+
+
+def undone(conn: sqlite3.Connection, session: date) -> List[str]:
+    have = {r[0] for r in conn.execute("SELECT step FROM steps WHERE session = ?", (session.isoformat(),))}
+    return [s for s in STEPS if s not in have]
+
+
+def scored_sessions(conn: sqlite3.Connection, bars: Dict[str, pd.DataFrame], session: date) -> pd.DatetimeIndex:
+    """The sessions the follow-up and the odds go by: every one since the oldest breakout they may still wait for."""
+    conn.executescript(follow.SCHEMA + mo.ODDS_SCHEMA)
+    first = conn.execute(f"SELECT MIN(b.date) FROM breakouts b LEFT JOIN follow f ON f.ticker = b.ticker AND f.date = b.date WHERE f.status IS NULL "
+                         f"OR f.status IN ({', '.join('?' * len(follow.UNFINISHED))}) OR EXISTS (SELECT 1 FROM odds o WHERE o.ticker = b.ticker "
+                         "AND o.signal = b.date AND o.result IS NULL)", follow.UNFINISHED).fetchone()[0]
+    start = session - timedelta(days=FOLLOW_DAYS)
+    return known_sessions(sessions(bars), min(start, date.fromisoformat(first)) if first else start, session)
+
+
+def after_scan(conn: sqlite3.Connection, session: date, bars: Dict[str, pd.DataFrame], bars_path: Path, todo: List[str]) -> List[str]:
+    """The steps after the scan: the bars file (research/minervini/scan.py reads it), odds (odds.py), the /breakouts tab's
+    follow-up (follow.py). One that fails stops neither the others nor the email, and is tried again by the next run.
+    Returns what failed."""
+    def odds_step():
+        model = mo.load_model(bodds.MODEL)
+        if model is None and bodds.MODEL.exists():
+            raise RuntimeError(f"{bodds.MODEL.name} cannot be read")
+        known = scored_sessions(conn, bars, session)
+        with conn:
+            print(f"odds: {bodds.issue(conn, session.isoformat(), bars[XIU], model)} breakouts given odds, {bodds.score(conn, bars, known)} outcomes scored")
+            step(conn, session, "odds")
+
+    def follow_step():
+        known = scored_sessions(conn, bars, session)
+        with conn:
+            print(f"follow: {follow.update(conn, bars, session.isoformat(), known)} breakouts followed")
+            step(conn, session, "follow")
+
+    def bars_step():
+        save_bars(session, bars, bars_path)
+        with conn:
+            step(conn, session, "bars")
+
+    failed = []
+    for name, run in (("bars", bars_step), ("odds", odds_step), ("follow", follow_step)):
+        if name in todo:
+            try:
+                run()
+            except Exception as exc:
+                failed.append(f"{name}: {type(exc).__name__}: {exc}")
+                print(f"{name} not done: {type(exc).__name__}: {exc}")
+    return failed
+
+
+def repair(conn: sqlite3.Connection, session: date, fetch: Fetch, pacer: Pacer, bars_path: Path) -> List[str]:
+    """Do what failed after an earlier scan of `session`, from its bars file; without the file, the same names' bars are
+    downloaded once more. Never a new scan: that would look at other names. Returns what failed again."""
+    todo = undone(conn, session)
+    if not todo:
+        return []
+    bars = read_bars(bars_path, session)
+    if bars is None:
+        todo = [s for s in STEPS if s == "bars" or s in todo]
+        try:
+            names = [r[0] for r in conn.execute("SELECT ticker FROM names WHERE tried = ? ORDER BY ticker", (session.isoformat(),))]
+            counted = {r[0] for r in conn.execute("SELECT ticker FROM counted WHERE session = ?", (session.isoformat(),))}
+            _, bars = download(names, session, counted | liquid_names(conn), fetch, pacer)      # as many fresh names as the scan needed
+        except Exception as exc:
+            print(f"bars not downloaded again: {type(exc).__name__}: {exc}")
+            return [f"{', '.join(todo)}: bars not downloaded again: {type(exc).__name__}: {exc}"]
+    elif "bars" in todo:
+        with conn:
+            step(conn, session, "bars")
+        todo.remove("bars")
+    return after_scan(conn, session, bars, bars_path, todo)
+
+
 def auto(dry_run: bool = False, path: Path = DB, fetch: Fetch = yahoo, full: Callable[[], List[str]] = full_list,
          send: Optional[Callable[[str, str], bool]] = None, pacer: Optional[Pacer] = None, seed: Optional[List[str]] = None,
          bars_path: Path = BARS) -> int:
@@ -257,11 +454,13 @@ def auto(dry_run: bool = False, path: Path = DB, fetch: Fetch = yahoo, full: Cal
     if send is None:
         from send_report import send_text_email as send
     session = session_at(market_now())
+    failed: List[str] = []
     conn = connect(path)
     try:
         done = finished(conn)
         if session.isoformat() in done and not dry_run:
             print(f"{session} is already scanned")
+            failed = repair(conn, session, fetch, pacer or Pacer(YAHOO_PER_SECOND), bars_path)
         else:
             try:
                 try:
@@ -269,8 +468,10 @@ def auto(dry_run: bool = False, path: Path = DB, fetch: Fetch = yahoo, full: Cal
                 except Exception as exc:
                     print(f"full list not available ({type(exc).__name__}); known names only")
                     others = []
-                names = choose(conn, seed if seed is not None else SEED.read_text().split(), others)
-                found, dollars, bars = scan_all(names, session, done, liquid_names(conn), fetch, pacer or Pacer(YAHOO_PER_SECOND))
+                seed = seed if seed is not None else SEED.read_text().split()
+                names, active, complete, liquid = choose(conn, seed, others), active_names(conn, seed), complete_to(conn), liquid_names(conn)
+                found, dollars, bars = scan_all(names, session, done, liquid, fetch, pacer or Pacer(YAHOO_PER_SECOND),
+                                                complete={t: d for t, d in complete.items() if t in active})
             except Exception as exc:
                 print(f"STOPPED: {type(exc).__name__}: {exc}")
                 if not dry_run:
@@ -281,34 +482,23 @@ def auto(dry_run: bool = False, path: Path = DB, fetch: Fetch = yahoo, full: Cal
                 if found:
                     print("\n".join(message(pd.DataFrame(found).sort_values(["date", "rising"], ascending=False), session)))
                 return 0
-            save(conn, session, found, dollars, market_now())
-            try:                                       # odds (odds.py): never stop the scan
-                with conn:
-                    print(f"odds: {bodds.issue(conn, session.isoformat(), bars[XIU])} breakouts given odds, "
-                          f"{bodds.score(conn, bars)} outcomes scored")
-            except Exception as exc:
-                print(f"odds not updated: {type(exc).__name__}: {exc}")
-            try:                                       # the /breakouts tab's follow-up (follow.py): never stop the scan
-                with conn:
-                    print(f"follow: {follow.update(conn, bars, session.isoformat())} breakouts followed")
-            except Exception as exc:
-                print(f"follow not updated: {type(exc).__name__}: {exc}")
-            try:
-                save_bars(session, bars, bars_path)
-            except Exception as exc:
-                print(f"bars not saved: {type(exc).__name__}: {exc}")
+            save(conn, session, found, dollars, market_now(), progress_of(bars, active, complete, names, session),
+                 {t for t in names if t in liquid or (dollars[t] or 0) >= MIN_DOLLAR})
+            failed = after_scan(conn, session, bars, bars_path, list(STEPS))
             del bars
-        rows = unsent(conn)
-        if rows.empty:
-            return 0
-        subject, body = message(rows, session, mo.read(conn))
-        print(subject, body, sep="\n")
-        if not send(subject, body):
-            print("email not sent; kept for the next run")
-            return 2
-        with conn:
-            conn.executemany("UPDATE breakouts SET emailed = 1 WHERE ticker = ? AND date = ?", rows[["ticker", "date"]].itertuples(index=False, name=None))
-        return 0
+        rows, sent = unsent(conn), True
+        if len(rows):
+            subject, body = message(rows, session, mo.read(conn))
+            print(subject, body, sep="\n")
+            sent = send(subject, body)
+            if sent:
+                with conn:
+                    conn.executemany("UPDATE breakouts SET emailed = 1 WHERE ticker = ? AND date = ?", rows[["ticker", "date"]].itertuples(index=False, name=None))
+            else:
+                print("email not sent; kept for the next run")
+        if failed:
+            send(f"{SUBJECT} {session}: follow-up NOT done", "\n".join(failed) + "\n\nThe scan itself is done. The next scheduled run tries these again.")
+        return 0 if sent and not failed else 2
     finally:
         conn.close()
 

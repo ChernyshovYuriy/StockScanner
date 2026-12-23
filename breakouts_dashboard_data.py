@@ -29,7 +29,7 @@ DB_PATH = ROOT / "data" / "breakouts.db"              # research/breakouts/live.
 ODDS_MODEL = ROOT / "research" / "breakouts" / "odds_model.json"
 SHOW_SESSIONS = 12                                    # research/breakouts/follow.py's SHOW
 GAINS = (3, 5, 10)
-FOLLOW_FIELDS = ("status", "entry_date", "entry", "exit_date", "exit", "last", "last_date", "best", "g3_date", "g5_date", "g10_date", "sessions")
+FOLLOW_FIELDS = ("status", "entry_date", "entry", "stop", "exit_date", "exit", "last", "last_date", "best", "g3_date", "g5_date", "g10_date", "sessions")
 
 # status -> (words, dashboard.css badge)
 STATES = {
@@ -39,6 +39,8 @@ STATES = {
     "no_trade": ("Opened under the loss point", "badge-no_data"),
     "done": ("10 sessions over", "badge-no_data"),
     "new": ("Not followed yet", "badge-no_data"),
+    "gap": ("A session's price is missing", "badge-no_data"),
+    "restated": ("Prices were restated", "badge-no_data"),
 }
 
 
@@ -57,6 +59,9 @@ def touched(r: Dict) -> Optional[int]:
 
 def describe(r: Dict) -> Dict:
     r = {**dict.fromkeys(FOLLOW_FIELDS), **r}             # a database without the follow table yet
+    if r["stop"] and r["stop"] != r["lfd_low"]:            # a split since: the published levels on the followed prices' basis
+        x = r["stop"] / r["lfd_low"]
+        r.update({c: r[c] * x for c in ("close", "line", "target", "lfd_low") if r.get(c) is not None})
     status = r.get("status") or "new"
     words, badge = STATES.get(status, (status, "badge-neutral"))
     g = touched(r)
@@ -86,7 +91,7 @@ def build_breakouts_state() -> Dict:
             return {"rows": [], "session": None, "odds_info": odds_info([], ODDS_MODEL)}
         has_follow = conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'follow'").fetchone() is not None
         join = ("LEFT JOIN follow f ON f.ticker = b.ticker AND f.date = b.date", ", f.status, f.entry_date, f.entry, f.exit_date, "
-                "f.exit, f.last, f.last_date, f.best, f.g3_date, f.g5_date, f.g10_date, f.sessions") if has_follow else ("", "")
+                "f.stop, f.exit, f.last, f.last_date, f.best, f.g3_date, f.g5_date, f.g10_date, f.sessions") if has_follow else ("", "")
         rows = conn.execute(f"SELECT b.*{join[1]} FROM breakouts b {join[0]} WHERE b.date >= ? ORDER BY b.date DESC, b.rising DESC, b.ticker",
                             (first_session_shown(session),)).fetchall()
         issued = read_odds(conn)

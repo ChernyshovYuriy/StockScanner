@@ -58,6 +58,69 @@ def test_done_after_the_window():
     assert r["exit_date"] == frame(rows).index[1 + follow.WINDOW].date().isoformat()
 
 
+def test_nothing_is_followed_past_a_missing_session(tmp_path):
+    c = db(tmp_path, [("A.TO", "2026-11-02", 95.0)])
+    rows = list(QUIET)
+    rows[1], rows[2], rows[8] = (94, 96, 93, 95), (100, 106, 99, 105), (100, 101, 94, 95)
+    d = frame(rows)
+    def run(x):
+        with c:
+            follow.update(c, {"XIU.TO": d, "A.TO": x}, d.index[-1].date().isoformat())
+        return stored(c)
+    r = run(d.drop(d.index[1]))
+    assert (r["status"], r["entry"], r["g5_date"]) == ("gap", None, None)          # no substitute entry
+    assert run(d)["status"] == "no_trade"                                        # the bar came
+    assert run(d.drop(d.index[1]))["status"] == "no_trade"                       # a final status is not undone
+    c.execute("DELETE FROM follow")
+    rows[1] = (100, 101, 99, 100)
+    d = frame(rows)
+    r = run(d.drop(d.index[6]))
+    assert (r["status"], r["entry"], r["g5_date"], r["sessions"]) == ("gap", 100, "2026-11-04", 5)
+    assert (r["last"], r["last_date"]) == (d["Close"].iloc[5], d.index[5].date().isoformat())      # nothing after the hole
+    assert run(d)["status"] == "stopped"
+
+
+@pytest.mark.parametrize("ratio", [.5, 1.0, 2.0])
+def test_a_split_is_followed_on_the_new_prices(tab, ratio):
+    c = db(tab, [("A.TO", "2026-11-03", 95.0)])
+    d = frame([(96, 97, 95, 96), (99, 101, 98, 100), (100, 103.2, 99, 103)])
+    d[["Open", "High", "Low", "Close"]] *= ratio
+    with c:
+        follow.update(c, {"XIU.TO": d, "A.TO": d}, "2026-11-04")
+    r = dash.build_breakouts_state()["rows"][0]
+    assert r["words"] == "+3% touched" and r["result_pct"] == pytest.approx(3) and r["risk_pct"] == pytest.approx(-5)
+    assert (r["entry"], r["lfd_low"], r["line"], r["target"], r["close"]) == pytest.approx([x * ratio for x in (100, 95, 95, 120, 100)])
+    live_ = dash.live_row(r, TodayBar(low=96 * ratio, close=101 * ratio, high=102 * ratio, source="5m"))
+    assert live_["words"] == "+3% touched" and live_["result_pct"] == pytest.approx(1)
+    assert stored(c, day="2026-11-03")["stop"] == 95 * ratio and c.execute("SELECT lfd_low FROM breakouts").fetchone()[0] == 95
+    c.close()
+
+
+def test_missing_and_restated_prices_are_said_and_get_no_live_prices(tab, monkeypatch):
+    import dashboard_app
+    rows = ["GAP.TO", "ODD.TO", "SEAM.TO", "OK.TO"]
+    c = db(tab, [(t, "2026-11-03", 95.0) for t in rows])
+    d = frame([(96, 97, 95, 96), (99, 101, 98, 100), (100, 101, 99, 100)])
+    odd = d.copy()
+    odd.iloc[1, 3] = 90
+    with c:
+        follow.update(c, {"XIU.TO": d, "ODD.TO": odd, "SEAM.TO": d.iloc[2:], "OK.TO": d}, "2026-11-04")
+    monkeypatch.setattr(dash, "market_now", lambda: datetime(2026, 11, 5, 11, 0))
+    monkeypatch.setattr(dash.dmd, "prefetch", lambda *a, **k: None)
+    monkeypatch.setattr(dash.dmd, "intraday_snapshot", lambda t: TodayBar(low=99, close=104, high=104, source="5m"))
+    s = dash.add_live(dash.build_breakouts_state())
+    got = {r["ticker"]: r for r in s["rows"]}
+    assert [got[t]["status"] for t in rows] == ["gap", "restated", "restated", "open"]
+    assert [bool(got[t].get("live")) for t in rows] == [False, False, False, True] and got["GAP.TO"]["result_pct"] is None
+    monkeypatch.setattr("dashboard_app._deferred", lambda: False)
+    html = dashboard_app.create_app().test_client().get("/breakouts").data.decode()
+    assert "price is missing" in html and "Prices were restated" in html
+    with c:
+        follow.update(c, {"XIU.TO": d, **{t: d for t in rows}}, "2026-11-04")
+    assert {r["status"] for r in dash.build_breakouts_state()["rows"]} == {"open"}      # back once the prices are
+    c.close()
+
+
 def evenings(c, d, days, ticker="A.TO"):
     """The evening scans of `days` (positions in d), each seeing the bars up to its session."""
     for i in days:
@@ -108,7 +171,8 @@ def test_old_unfinished_rows_are_finished_and_finished_ones_kept(tmp_path):
     d = frame(QUIET)
     with c:
         n = follow.update(c, {"XIU.TO": d, **{t: d for t in names[:4]}}, d.index[-1].date().isoformat())
-    assert n == 3 and [stored(c, t)["status"] for t in names] == ["done", "done", "done", "stopped", "open"]
+    assert n == 4 and [stored(c, t)["status"] for t in names] == ["done", "done", "done", "stopped", "gap"]
+    assert stored(c, "GONE.TO")["exit"] == 1                                     # what was stored is kept
     assert stored(c, "DONE.TO") == kept
 
 
@@ -137,7 +201,7 @@ def test_the_tab_shows_followed_breakouts_with_odds(tab):
             "B.TO": frame([(99, 101, 98, 100), (99, 101, 98, 100)], start="2026-11-03")}
     with c:
         bodds.issue(c, "2026-11-04", bars["XIU.TO"], model())
-        assert follow.update(c, bars, "2026-11-04") == 2                    # OLD.TO has no bars
+        assert follow.update(c, bars, "2026-11-04") == 3                    # OLD.TO has no bars: marked so
     c.close()
     s = dash.build_breakouts_state()
     rows = {r["ticker"]: r for r in s["rows"]}

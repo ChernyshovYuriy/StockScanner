@@ -36,6 +36,7 @@ import numpy as np
 import pandas as pd
 
 from research.breakouts import backtest as bt
+from research.breakouts import follow
 from research.breakouts.detector import scan
 from research.breakouts.features import slope200
 from research.minervini import odds as mo
@@ -183,24 +184,29 @@ def issue(conn: sqlite3.Connection, session: str, xiu: pd.DataFrame, model: Opti
     return len(rows)
 
 
-def score(conn: sqlite3.Connection, bars: Dict[str, pd.DataFrame]) -> int:
-    """Score every issued outcome now known from this evening's bars (-1: the open was at or under the loss point)."""
-    try:
-        todo = conn.execute("SELECT DISTINCT o.ticker, o.signal, b.lfd_low FROM odds o JOIN breakouts b "
-                            "ON b.ticker = o.ticker AND b.date = o.signal WHERE o.result IS NULL").fetchall()
-    except sqlite3.OperationalError:
+def score(conn: sqlite3.Connection, bars: Dict[str, pd.DataFrame], known: Optional[pd.DatetimeIndex] = None) -> int:
+    """Score every issued outcome now known from this evening's bars (-1: the open was at or under the loss point). A result
+    is never changed, so nothing is read past a session (of `known`, XIU's without it) the name lacks, or across a price
+    change no split explains."""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'odds'").fetchone() is None:
         return 0
+    todo = conn.execute("SELECT DISTINCT o.ticker, o.signal, b.lfd_low, b.close, b.bars FROM odds o JOIN breakouts b "
+                        "ON b.ticker = o.ticker AND b.date = o.signal WHERE o.result IS NULL").fetchall()
+    known = bars[bt.XIU].index if known is None else known
     now = datetime.now().isoformat(timespec="seconds")
     n = 0
-    for t, day, stop in todo:
+    for t, day, stop, close, length in todo:
         d = bars.get(t)
         if d is None or pd.Timestamp(day) not in d.index:
             continue
-        k = d.index.get_loc(pd.Timestamp(day)) + 1
-        if k >= len(d):
-            continue                                       # the entry session is not there yet
-        o, h, l = (d[x].to_numpy(float) for x in ("Open", "High", "Low"))
-        out = outcome(o, h, l, k, stop=stop)
+        x = follow.basis(d, day, close, stop, length)
+        path, _ = follow.known_path(d, day, known)
+        if x is None or len(path) == 0:
+            continue                                       # not comparable, or the entry session is not there yet
+        o, h, l = (path[c].to_numpy(float) for c in ("Open", "High", "Low"))
+        if not o[0] > 0:
+            continue
+        out = outcome(o, h, l, 0, stop=stop * x)
         res = {mo.key(g, w): -1 for g, w in mo.OUTCOMES} if out is None else {c: out[c] for c in (mo.key(g, w) for g, w in mo.OUTCOMES)}
         for col, v in res.items():
             if v is not None:

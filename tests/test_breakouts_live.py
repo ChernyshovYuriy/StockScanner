@@ -411,9 +411,291 @@ def test_a_failed_or_dry_scan_saves_no_bars(tmp_path):
     assert not (tmp_path / "bars.pkl").exists()
 
 
-def test_bars_that_cannot_be_saved_do_not_stop_the_email(tmp_path, monkeypatch):
-    def boom(*a):
-        raise OSError("disk full")
-    monkeypatch.setattr(live, "save_bars", boom)
+# ── A bar that comes late ────────────────────────────────────────────────────
+
+FILL = {f"Q{k:02d}.TO": bars(quiet()) for k in range(12)}
+
+
+def fades(back, vol=1e6):
+    """breakout(), back under the line the day after: without the breakout's bar there is nothing to find."""
+    c = breakout(back=back)
+    c[len(c) - back:] = 101
+    return bars(c, vol=vol)
+
+
+def evening(tmp_path, clock, back, data, mail, seed=None, full=()):
+    """The 17:45 run `back` sessions before the last; Yahoo has `data` that evening."""
+    clock["at"] = CAL[-1 - back].to_pydatetime().replace(hour=17, minute=45)
+    y = Yahoo({**FILL, **data})
+    return go(tmp_path, y, mail, seed=seed if seed is not None else [*FILL, "A.TO"], full=full), y
+
+
+def stored(tmp_path, sql):
+    conn = live.connect(tmp_path / "b.db")
+    try:
+        return conn.execute(sql).fetchall()
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("fills", [2, 1, 0])                         # sessions before the last on whose evening the bar is there
+def test_a_late_bar_is_searched_when_it_comes_also_behind_a_newer_one(tmp_path, clock, fills):
+    full, mail = fades(3), Mail()
+    for back in range(4, -1, -1):
+        got, _ = evening(tmp_path, clock, back, {"A.TO": full.drop(CAL[-4]) if back > fills else full}, mail)
+        assert got == 0
+    (subject, body), = mail.sent                                      # once
+    assert "A.TO" in subject and "2026-11-20  (found late" in body and CAL[-1 - fills].date().isoformat() in subject
+    assert stored(tmp_path, "SELECT DISTINCT late FROM odds") == [(1,)]
+
+
+def test_a_bar_later_than_the_catch_up_is_given_up(tmp_path, clock):
+    full, mail = fades(6), Mail()
+    for back in range(7, -1, -1):
+        evening(tmp_path, clock, back, {"A.TO": full.drop(CAL[-7]) if back > 1 else full}, mail)
+    assert mail.sent == []
+
+
+def test_an_older_hole_that_expires_does_not_hide_a_newer_one(tmp_path, clock):
+    full, mail = fades(3), Mail()
+    for back in range(7, -1, -1):                                     # -8 never comes; the breakout's bar, -4, comes on the last evening
+        evening(tmp_path, clock, back, {"A.TO": full.drop([CAL[-8]] + ([CAL[-4]] if back else []))}, mail)
+    assert len(mail.sent) == 1 and "2026-11-20  (found late" in mail.sent[0][1]
+
+
+def test_a_name_absent_for_two_evenings_is_searched_for_both(tmp_path, clock):
+    full, mail = fades(2), Mail()
+    for back in range(3, -1, -1):
+        evening(tmp_path, clock, back, {} if back in (1, 2) else {"A.TO": full}, mail)
+    assert len(mail.sent) == 1 and "2026-11-23  (found late" in mail.sent[0][1]
+
+
+def test_a_hole_that_pushes_a_name_under_the_limit_keeps_it_scanned(tmp_path, clock):
+    full, mail = fades(2, vol=3e3), Mail()              # 0.3M a day, 60M on the breakout day
+    full.loc[CAL[-3], "Volume"] = 6e5
+    full.loc[CAL[-12], "Volume"] = 5e4                                # liquid until then: 0.56M with this day
+    seen = []
+    for back in range(3, -1, -1):
+        d = full.copy()
+        if back < 3:
+            d.loc[CAL[-12], "Volume"] = 3e3                           # the busy day leaves the average; the breakout's bar is missing
+        _, y = evening(tmp_path, clock, back, {"A.TO": d.drop(CAL[-3]) if back else d}, mail)
+        seen.append(any("A.TO" in c for c in y.calls))
+    assert seen == [True] * 4 and "2026-11-23  (found late" in mail.sent[0][1]
+
+
+def crowd(monkeypatch):
+    """More names waiting for their turn than a scan rotates in: a name nobody keeps is not looked at."""
+    monkeypatch.setattr(live, "ROTATE", 1)
+    return [f"R{k:02d}.TO" for k in range(20)]
+
+
+def test_the_first_scan_after_the_update_keeps_a_name_its_hole_pushes_out(tmp_path, clock, monkeypatch):
+    others, mail, full = crowd(monkeypatch), Mail(), fades(1)
+    conn = live.connect(tmp_path / "b.db")                            # names as the previous version left them: no progress rows
+    live.save(conn, CAL[-3].date(), [], {**{t: 1e8 for t in FILL}, "A.TO": 6e5}, datetime(2026, 11, 23, 18))
+    conn.close()
+    thin = full.assign(Volume=3e3)
+    evening(tmp_path, clock, 1, {"A.TO": thin.drop(CAL[-2])}, mail, seed=[], full=others)
+    thin.loc[CAL[-2], "Volume"] = 6e5
+    evening(tmp_path, clock, 0, {"A.TO": thin}, mail, seed=[], full=others)
+    assert len(mail.sent) == 1 and "2026-11-24  (found late" in mail.sent[0][1]
+
+
+def test_a_second_hole_keeps_a_name_after_the_first_expired(tmp_path, clock, monkeypatch):
+    others, mail, full = crowd(monkeypatch), Mail(), fades(4).assign(Volume=3e3)
+    full.loc[CAL[-5], "Volume"] = 6e5
+    conn = live.connect(tmp_path / "b.db")
+    live.save(conn, CAL[-10].date(), [], {**{t: 1e8 for t in FILL}, "A.TO": 6e5}, datetime(2026, 11, 12, 18))
+    conn.close()
+    for back in range(8, -1, -1):                                     # CAL[-9] never comes; the breakout's bar, CAL[-5], comes on the last evening
+        evening(tmp_path, clock, back, {"A.TO": full.drop([CAL[-9]] + ([CAL[-5]] if back else []))}, mail, seed=[], full=others)
+    assert len(mail.sent) == 1 and "2026-11-19  (found late" in mail.sent[0][1]
+
+
+def test_a_held_name_leaves_when_its_last_hole_expires(tmp_path, clock, monkeypatch):
+    others, asked, full = crowd(monkeypatch), [], bars(quiet(), vol=3e3)
+    conn = live.connect(tmp_path / "b.db")
+    live.save(conn, CAL[-10].date(), [], {**{t: 1e8 for t in FILL}, "A.TO": 6e5, "DEAD.TO": 0.}, datetime(2026, 11, 12, 18))
+    conn.close()
+    for back in range(8, -1, -1):
+        _, y = evening(tmp_path, clock, back, {"A.TO": full.drop(CAL[-9])}, Mail(), seed=[], full=others)
+        asked.append(any("A.TO" in c for c in y.calls))
+    assert asked == [True] * 5 + [False] * 4                          # the session itself and the four after it
+    conn = live.connect(tmp_path / "b.db")
+    last = max(live.finished(conn))
+    conn.execute("INSERT INTO progress VALUES ('DEAD.TO', '2026-11-18', ?)", (last,))
+    conn.execute("UPDATE names SET tried = ? WHERE ticker = 'DEAD.TO'", (last,))
+    assert live.held(conn) == set()                                   # no trade in 20 sessions: not kept for its holes
+    conn.close()
+
+
+def test_a_rotated_name_brings_nothing_old_back(tmp_path, clock):
+    full, mail = fades(3), Mail()                       # broke out before it was first looked at
+    for back in (2, 1, 0):
+        evening(tmp_path, clock, back, {"A.TO": full.drop(CAL[-4]) if back == 2 else full}, mail, seed=list(FILL), full=["A.TO"])
+    assert mail.sent == []
+
+
+def test_sessions_the_benchmark_lacks_are_known(tmp_path, clock):
+    mail, hole = Mail(), CAL[-2]
+    data = {"A.TO": fades(1), "XIU.TO": bars(quiet()).drop(hole)}
+    evening(tmp_path, clock, 2, data, mail)
+    evening(tmp_path, clock, 0, data, mail)                           # XIU lacks the 24th, the others have it
+    assert len(mail.sent) == 1 and "2026-11-24  (found late" in mail.sent[0][1]
+
+
+def test_a_day_nobody_has_is_searched_once_it_is_filled(tmp_path, clock, capsys):
+    mail, hole = Mail(), CAL[-3]
+    all_ = {"XIU.TO": bars(quiet()), **FILL, "A.TO": fades(2)}
+    without = {t: d.drop(hole) for t, d in all_.items()}
+    evening(tmp_path, clock, 3, without, mail)
+    evening(tmp_path, clock, 1, without, mail)
+    assert mail.sent == [] and "XIU and most names have no bar for 2026-11-23" in capsys.readouterr().out
+    evening(tmp_path, clock, 0, all_, mail)
+    assert len(mail.sent) == 1 and "2026-11-23  (found late" in mail.sent[0][1]
+
+
+def test_the_calendar_with_complete_data_is_the_benchmarks():
+    data = {"XIU.TO": bars(quiet()), **FILL, "N.TO": bars(quiet(30))}
+    assert live.sessions(data).equals(CAL)
+    one = {**data, "ODD.TO": bars(quiet(), idx=CAL.union([pd.Timestamp("2026-11-21")])[-700:])}       # one name's stray Saturday
+    assert live.sessions(one).equals(CAL)
+    known = live.known_sessions(CAL, date(2026, 12, 24), date(2026, 12, 30))
+    assert [d.date().isoformat() for d in known[known > CAL[-1]]] == ["2026-12-24", "2026-12-29", "2026-12-30"]                # no holidays
+    assert live.known_sessions(CAL, date(2024, 1, 1), date(2025, 12, 31)).equals(CAL)                   # nothing where no holidays are listed
+
+
+def test_a_known_liquid_name_short_of_volume_counts_as_stale(tmp_path):
+    data = {f"S{k}.TO": bars(quiet()) for k in range(8)}
+    thin = bars(quiet(), vol=1.03e4).drop(TODAY)                      # 1.03M a day: 0.98M with today counted as zero
+    conn = live.connect(tmp_path / "b.db")
+    live.save(conn, CAL[-2].date(), [], {t: 1e8 for t in [*data, "L.TO"]}, datetime(2026, 11, 24, 18))
+    conn.close()
+    assert go(tmp_path, Yahoo({**data, "L.TO": thin}), Mail()) == 2    # 8 of 9
+
+
+def test_an_unfinished_breakouts_name_stays_in_the_scan(tmp_path, clock):
     mail = Mail()
-    assert go(tmp_path, Yahoo({"A.TO": bars(breakout())}), mail) == 0 and len(mail.sent) == 1
+    evening(tmp_path, clock, 1, {"A.TO": fades(1)}, mail)
+    conn = live.connect(tmp_path / "b.db")
+    conn.execute("UPDATE names SET dollar = 1 WHERE ticker = 'A.TO'")
+    assert "A.TO" in live.choose(conn, [], [])
+    conn.execute("UPDATE odds SET result = 0")
+    conn.execute("UPDATE follow SET status = 'done'")
+    assert "A.TO" not in live.active_names(conn, [])
+    conn.execute("DELETE FROM follow")                                # the follow-up failed and there are no odds
+    conn.execute("DELETE FROM odds")
+    assert "A.TO" in live.active_names(conn, [])
+    conn.close()
+
+
+def test_the_scanner_before_these_tables_can_still_write(tmp_path):
+    """Rollback: the previous version's statements, which name no columns."""
+    conn = live.connect(tmp_path / "b.db")
+    conn.execute("INSERT OR REPLACE INTO names VALUES (?, ?, ?, ?)", ("A.TO", 1., "2026-11-25", "2026-11-25"))
+    conn.execute("INSERT INTO names VALUES (?, NULL, NULL, ?) ON CONFLICT (ticker) DO UPDATE SET tried = excluded.tried, "
+                 "dollar = CASE WHEN seen >= ? THEN dollar END", ("A.TO", "2026-11-26", "2026-11-12"))
+    conn.execute("INSERT OR REPLACE INTO runs VALUES (?, ?, ?)", ("2026-11-26", "x", 1))
+    conn.close()
+
+
+# ── Steps that failed ────────────────────────────────────────────────────────
+
+def boom(*a, **k):
+    raise OSError("disk full")
+
+
+def test_bars_that_cannot_be_saved_do_not_stop_the_email(tmp_path, monkeypatch, clock):
+    real, mail = live.save_bars, Mail()
+    y = Yahoo({**FILL, "A.TO": bars(breakout()), "B.TO": bars(quiet()), "C.TO": bars(quiet())})
+    monkeypatch.setattr(live, "ROTATE", 1)
+    monkeypatch.setattr(live, "save_bars", boom)
+    seed, full = [*FILL, "A.TO"], ["B.TO", "C.TO"]
+    assert go(tmp_path, y, mail, seed=seed, full=full) == 2
+    assert [m[0] for m in mail.sent] == ["Breakouts 2026-11-25: A.TO", "Breakouts 2026-11-25: follow-up NOT done"] and "bars: OSError: disk full" in mail.sent[1][1]
+    assert stored(tmp_path, "SELECT step FROM steps ORDER BY step") == [("follow",), ("odds",)]
+    monkeypatch.setattr(live, "save_bars", real)
+    first = {t for c in y.calls for t in c}
+    y.calls.clear()
+    y.data["Q00.TO"] = bars(breakout())                               # other data now: a retry finds nothing new
+    clock["at"] = datetime(2026, 11, 25, 21, 0)
+    assert go(tmp_path, y, mail, seed=seed, full=full) == 0 and len(mail.sent) == 2
+    assert {t for c in y.calls for t in c} == first and "C.TO" not in first      # the same names, no rotation
+    assert set(pd.read_pickle(tmp_path / "bars.pkl")["bars"]) == first
+    assert stored(tmp_path, "SELECT ticker FROM breakouts") == [("A.TO",)]
+    n = len(y.calls)
+    assert go(tmp_path, y, mail, seed=seed, full=full) == 0 and len(y.calls) == n and len(mail.sent) == 2
+
+
+@pytest.mark.parametrize("what", ["odds", "follow"])
+def test_odds_or_follow_up_that_failed_is_done_from_the_saved_bars(tmp_path, monkeypatch, what):
+    mail, y = Mail(), Yahoo({**FILL, "A.TO": bars(breakout())})
+    target, name = (live.bodds, "score") if what == "odds" else (live.follow, "update")
+    real = getattr(target, name)
+    monkeypatch.setattr(target, name, boom)
+    assert go(tmp_path, y, mail) == 2 and [m[0] for m in mail.sent][1:] == ["Breakouts 2026-11-25: follow-up NOT done"]
+    assert stored(tmp_path, "SELECT COUNT(*) FROM odds") == [(0 if what == "odds" else 8,)]          # nothing half done is kept
+    assert (what,) not in stored(tmp_path, "SELECT step FROM steps")
+    monkeypatch.setattr(target, name, real)
+    n = len(y.calls)
+    assert go(tmp_path, y, mail) == 0 and len(y.calls) == n and len(mail.sent) == 2
+    assert stored(tmp_path, "SELECT COUNT(*), MAX(late) FROM odds") == [(8, 0)] and stored(tmp_path, "SELECT status FROM follow") == [("waiting",)]
+
+
+def test_an_unreadable_model_is_a_failure(tmp_path, monkeypatch):
+    bad, mail, y = tmp_path / "model.json", Mail(), Yahoo({"A.TO": bars(breakout())})
+    bad.write_text("{")
+    good = live.bodds.MODEL
+    monkeypatch.setattr(live.bodds, "MODEL", bad)
+    assert go(tmp_path, y, mail) == 2 and "odds: RuntimeError: model.json cannot be read" in mail.sent[1][1]
+    monkeypatch.setattr(live.bodds, "MODEL", good)
+    assert go(tmp_path, y, mail) == 0 and stored(tmp_path, "SELECT COUNT(*) FROM odds") == [(8,)]
+
+
+@pytest.mark.parametrize("left", [b"not a pickle", None])
+def test_a_retry_with_too_few_fresh_names_keeps_the_old_file(tmp_path, monkeypatch, left):
+    real, mail, path = live.save_bars, Mail(), tmp_path / "bars.pkl"
+    y = Yahoo({**FILL, "A.TO": bars(breakout())})
+    monkeypatch.setattr(live, "save_bars", boom)
+    go(tmp_path, y, mail)
+    monkeypatch.setattr(live, "save_bars", real)
+    if left:
+        path.write_bytes(left)
+    else:
+        live.save_bars(CAL[-2].date(), {"XIU.TO": bars(quiet())}, path)            # another session's
+    before, whole = path.read_bytes(), dict(y.data)
+    y.data = {t: d if t == "XIU.TO" else d.iloc[:-1] for t, d in whole.items()}
+    assert go(tmp_path, y, mail) == 2 and path.read_bytes() == before and "NotNow" in mail.sent[-1][1]
+    assert ("bars",) not in stored(tmp_path, "SELECT step FROM steps")
+    y.data = whole
+    assert go(tmp_path, y, mail) == 0 and pd.read_pickle(path)["session"] == "2026-11-25"
+
+
+def test_a_retry_needs_as_many_fresh_names_as_the_scan(tmp_path, monkeypatch):
+    """Two known liquid names fall under the limit in this scan; the retry still counts both."""
+    names = {f"S{k}.TO": bars(quiet()) for k in range(8)}
+    thin = {t: bars(quiet(), vol=5e3) for t in ("L1.TO", "L2.TO")}
+    conn, mail, real = live.connect(tmp_path / "b.db"), Mail(), live.save_bars
+    live.save(conn, CAL[-2].date(), [], {t: 1e8 for t in [*names, *thin]}, datetime(2026, 11, 24, 18))
+    conn.close()
+    monkeypatch.setattr(live, "save_bars", boom)
+    y = Yahoo({**names, "L1.TO": thin["L1.TO"], "L2.TO": thin["L2.TO"].drop(TODAY)})
+    assert go(tmp_path, y, mail) == 2 and "disk full" in mail.sent[-1][1]               # 9 of 10: scanned, the file failed
+    monkeypatch.setattr(live, "save_bars", real)
+    y.data["L1.TO"] = thin["L1.TO"].drop(TODAY)
+    assert go(tmp_path, y, mail) == 2 and "only 8 of 10" in mail.sent[-1][1] and not (tmp_path / "bars.pkl").exists()
+    y.data.update(thin)
+    assert go(tmp_path, y, mail) == 0 and (tmp_path / "bars.pkl").exists()
+
+
+def test_a_session_scanned_before_the_steps_existed(tmp_path):
+    y, mail = Yahoo({"A.TO": bars(breakout())}), Mail()
+    go(tmp_path, y, mail)
+    conn = live.connect(tmp_path / "b.db")
+    with conn:
+        conn.execute("DELETE FROM steps")
+    conn.close()
+    n = len(y.calls)
+    assert go(tmp_path, y, mail) == 0 and len(y.calls) == n and len(mail.sent) == 1
+    assert len(stored(tmp_path, "SELECT * FROM steps")) == 3
