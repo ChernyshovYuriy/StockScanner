@@ -725,3 +725,121 @@ def test_a_session_scanned_before_the_steps_existed(tmp_path):
     n = len(y.calls)
     assert go(tmp_path, y, mail) == 0 and len(y.calls) == n and len(mail.sent) == 1
     assert len(stored(tmp_path, "SELECT * FROM steps")) == 3
+
+
+# ── A day Yahoo drops after it was read ──────────────────────────────────────
+
+LOST = CAL[-2]                                                         # 2026-11-24
+S = TODAY.date()
+
+
+def without(data, *days):
+    return {t: d.drop(list(days)) for t, d in data.items()}
+
+
+@pytest.mark.parametrize("everyone", [True, False])                    # XIU and the others lack the day too, or the name alone
+def test_a_day_yahoo_drops_is_kept_from_the_evening_before(tmp_path, clock, capsys, everyone):
+    data, mail = {"XIU.TO": bars(quiet()), **FILL, "A.TO": bars(breakout(back=1)), "OLD.TO": bars(breakout(back=3))}, Mail()
+    for back in (3, 2, 1):
+        evening(tmp_path, clock, back, data, mail, seed=[*FILL, "A.TO", "OLD.TO"])
+    assert [m[0] for m in mail.sent] == ["Breakouts 2026-11-20: OLD.TO", "Breakouts 2026-11-24: A.TO"]
+    data = without(data, LOST) if everyone else {**data, **without({t: data[t] for t in ("A.TO", "OLD.TO")}, LOST)}
+    capsys.readouterr()
+    assert evening(tmp_path, clock, 0, data, mail, seed=[*FILL, "A.TO", "OLD.TO"])[0] == 0
+    assert f"kept from an earlier scan: {15 if everyone else 2} of 2026-11-24" in capsys.readouterr().out
+    assert len(mail.sent) == 2                                          # not found a second time
+    assert stored(tmp_path, "SELECT ticker, status, sessions, last_date FROM follow ORDER BY ticker") == [("A.TO", "open", 1, "2026-11-25"), ("OLD.TO", "open", 3, "2026-11-25")]
+    assert stored(tmp_path, "SELECT DISTINCT complete_to, last_hole FROM progress") == [("2026-11-25", None)]
+    saved = pd.read_pickle(tmp_path / "bars.pkl")["bars"]
+    assert saved["A.TO"].loc[LOST, "Close"] == 104 and LOST in saved["XIU.TO"].index
+
+
+def test_without_the_earlier_file_the_day_is_missing_as_before(tmp_path, clock):
+    data, mail = {"XIU.TO": bars(quiet()), **FILL, "A.TO": bars(breakout(back=1))}, Mail()
+    evening(tmp_path, clock, 1, data, mail)
+    (tmp_path / "bars.pkl").write_bytes(b"broken")
+    assert evening(tmp_path, clock, 0, without(data, LOST), mail)[0] == 0
+    assert stored(tmp_path, "SELECT status FROM follow WHERE date = '2026-11-24'") == [("gap",)]
+
+
+def test_a_kept_day_carries_over_evenings_until_yahoo_has_it_again(tmp_path, clock):
+    data, mail, day = {"XIU.TO": bars(quiet()), **FILL, "A.TO": bars(quiet())}, Mail(), CAL[-4]
+    evening(tmp_path, clock, 3, data, mail)
+    kept = lambda: pd.read_pickle(tmp_path / "bars.pkl")["bars"]["A.TO"].loc[day, "Volume"]
+    for back in (2, 1):
+        evening(tmp_path, clock, back, without(data, day), mail)
+        assert kept() == 1e6
+    data["A.TO"] = data["A.TO"].copy()
+    data["A.TO"].loc[day, "Volume"] = 5e6
+    evening(tmp_path, clock, 0, data, mail)
+    assert kept() == 5e6                                               # Yahoo's own bar wins
+
+
+def test_the_repair_that_downloads_again_and_a_dry_run(tmp_path, clock, monkeypatch):
+    data, mail = {"XIU.TO": bars(quiet()), **FILL, "A.TO": bars(breakout(back=1))}, Mail()
+    evening(tmp_path, clock, 1, data, mail)
+    before = (tmp_path / "bars.pkl").read_bytes()
+    clock["at"] = datetime(2026, 11, 25, 17, 45)
+    y = Yahoo(without(data, LOST))
+    assert go(tmp_path, y, mail, dry=True) == 0 and (tmp_path / "bars.pkl").read_bytes() == before
+    real = live.save_bars
+    monkeypatch.setattr(live, "save_bars", boom)
+    assert go(tmp_path, y, mail) == 2 and (tmp_path / "bars.pkl").read_bytes() == before
+    monkeypatch.setattr(live, "save_bars", real)
+    assert go(tmp_path, y, mail) == 0
+    from research.minervini import scan as minervini
+    assert LOST in minervini.load_bars(S, tmp_path / "bars.pkl")["A.TO"].index
+
+
+def test_the_session_itself_is_never_filled(tmp_path):
+    data = {"XIU.TO": bars(quiet()), **FILL}
+    late = {t: d if t in ("XIU.TO", "Q00.TO") else d.drop(TODAY) for t, d in data.items()}
+    with pytest.raises(live.NotNow):
+        live.download(list(FILL), S, set(FILL), Yahoo(late), pacer(), earlier=data)
+
+
+def test_what_is_kept_and_what_is_not():
+    full = bars(quiet())
+    d = full.drop(LOST)
+    assert live.keep(d, full, S).equals(full)
+    assert live.keep(full.drop([CAL[-3], LOST]), full, S).equals(full)                         # two days in a row
+    assert live.keep(d, full[:-1], S).equals(full)                                             # nothing later in the old file
+    assert live.keep(d, None, S) is d and live.keep(d, d, S) is d and live.keep(d[:0], full, S).empty
+    assert live.keep(d, full.drop(columns="Volume"), S) is d
+    for k in (.5, 1.01):                                                                       # restated since
+        assert live.keep(d, full * k, S) is d
+    after = full.copy()
+    after.loc[TODAY, ["Open", "High", "Low", "Close"]] *= 2                                    # the later day alone disagrees
+    assert live.keep(d, after, S) is d
+    assert live.keep(full[-1:], full, S).equals(full[-1:])                                     # no common day before
+    old = CAL[CAL < TODAY - pd.Timedelta(days=live.FOLLOW_DAYS)][-1]
+    assert live.keep(full.drop(old), full, S).equals(full.drop(old))
+    ghost = pd.concat([full, full[-3:-2].set_axis([pd.Timestamp("2026-11-22")])]).sort_index()  # a Sunday
+    assert live.keep(full, ghost, S) is full
+
+
+def test_a_kept_day_never_costs_a_bar_yahoo_gave():
+    full = bars(quiet())
+    old = full.copy()
+    old.loc[LOST, ["Open", "High", "Low", "Close"]] /= 3                                       # up x3 the day after: a seam
+    d = full.drop(LOST)
+    assert live.keep(d, old, S) is d
+
+
+def test_odds_are_scored_over_a_kept_day(tmp_path, clock):
+    a = bars(breakout(back=2))
+    a.loc[TODAY, ["High", "Close"]] = 120                                # +10% on the last session, with the day before it dropped
+    data, mail = {"XIU.TO": bars(quiet()), **FILL, "A.TO": a}, Mail()
+    for back in (2, 1):
+        evening(tmp_path, clock, back, data, mail)
+    assert stored(tmp_path, "SELECT COUNT(*) FROM odds WHERE result IS NOT NULL") == [(0,)]
+    evening(tmp_path, clock, 0, without(data, LOST), mail)
+    assert stored(tmp_path, "SELECT result, COUNT(*) FROM odds GROUP BY 1") == [(1, 8)]
+
+
+def test_only_an_earlier_sessions_file_is_used(tmp_path):
+    p, x = tmp_path / "bars.pkl", {"A.TO": bars(quiet())}
+    assert live.earlier_bars(p, S) is None
+    for day, used in ((CAL[-2], True), (TODAY, False), (TODAY + pd.Timedelta(days=1), False)):
+        live.save_bars(day.date(), x, p)
+        assert (live.earlier_bars(p, S) is not None) == used

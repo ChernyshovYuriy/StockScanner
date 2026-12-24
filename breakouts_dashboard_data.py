@@ -39,7 +39,7 @@ STATES = {
     "no_trade": ("Opened under the loss point", "badge-no_data"),
     "done": ("10 sessions over", "badge-no_data"),
     "new": ("Not followed yet", "badge-no_data"),
-    "gap": ("A session's price is missing", "badge-no_data"),
+    "gap": ("Entry unconfirmed", "badge-no_data"),
     "restated": ("Prices were restated", "badge-no_data"),
 }
 
@@ -64,14 +64,17 @@ def describe(r: Dict) -> Dict:
         r.update({c: r[c] * x for c in ("close", "line", "target", "lfd_low") if r.get(c) is not None})
     status = r.get("status") or "new"
     words, badge = STATES.get(status, (status, "badge-neutral"))
-    g = touched(r)
-    if g is not None and status in ("open", "done"):
+    g, note = touched(r), None
+    if status == "gap":                                    # what was confirmed before the missing day, and that it waits
+        words, badge = STATES["open"] if r.get("entry") else (words, badge)
+        note = (f"confirmed through {r['last_date']}; " if r.get("last_date") else "") + "waiting for missing prices"
+    if g is not None and status in ("open", "done", "gap"):
         words, badge = f"+{g}% touched", "badge-bullish" if g >= 5 else "badge-mild_bullish"
     elif g is not None and status == "stopped":
         words = f"+{g}% touched, then the loss point"
     entry = r.get("entry")
     done = r.get("exit") if status in ("stopped", "done") else r.get("last") if status == "open" else None
-    return {**r, "status": status, "words": words, "badge": badge, "gain_touched": g,
+    return {**r, "status": status, "words": words, "badge": badge, "note": note, "gain_touched": g,
             "rising_words": {1: "Rising", 0: "Falling"}.get(r.get("rising"), "—"),
             "risk_pct": (r["lfd_low"] / entry - 1) * 100 if entry else (r["lfd_low"] / r["close"] - 1) * 100,
             "result_pct": (done / entry - 1) * 100 if done and entry else None,

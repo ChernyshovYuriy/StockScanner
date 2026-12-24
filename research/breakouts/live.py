@@ -175,6 +175,24 @@ def clean(d: pd.DataFrame, session: date) -> pd.DataFrame:
     return after_seam(d[~d.index.duplicated(keep="last")].sort_index().loc[:pd.Timestamp(session)])
 
 
+def keep(d: pd.DataFrame, old: Optional[pd.DataFrame], session: date) -> pd.DataFrame:
+    """d plus the bars of `old` (an earlier evening's) on recent sessions d lacks: Yahoo sometimes drops a day it had. Not
+    across a restatement (the nearest day both have, on each side, must agree), and never at the price of a bar of d."""
+    if old is None or d.empty or not set(d.columns) <= set(old.columns):
+        return d
+    first = max(d.index[0], pd.Timestamp(session - timedelta(days=FOLLOW_DAYS)))
+    lost = [x for x in old.index.difference(d.index) if first <= x < pd.Timestamp(session) and last_trading_day_on_or_before(x.date()) == x.date()]
+    if not lost:
+        return d
+    both, price = d.index.intersection(old.index), ["Open", "High", "Low", "Close"]
+    same = ((d.loc[both, price] / old.loc[both, price] - 1).abs() <= follow.SAME_CLOSE).all(axis=1)
+    lost = [x for x in lost if same[both < x][-1:].any() and same[both > x][:1].all()]
+    if not lost:
+        return d
+    out = after_seam(pd.concat([d, old.loc[lost, d.columns]]).sort_index())
+    return out if d.index.isin(out.index).all() else d
+
+
 def dollar_volume(d: pd.DataFrame, cal: pd.DatetimeIndex, day: pd.Timestamp) -> float:
     """20-session mean on XIU's sessions; a session without a bar counts as zero."""
     last = cal[cal <= day][-20:]
@@ -234,9 +252,18 @@ def recent(cal: pd.DatetimeIndex, session: date) -> pd.DatetimeIndex:
     return known_sessions(cal, session - timedelta(days=30), session)[-CATCH_UP:]
 
 
-def download(names: List[str], session: date, known_liquid: Set[str], fetch: Fetch, pacer: Pacer, progress=print
-             ) -> Tuple[Dict[str, Optional[float]], Dict[str, pd.DataFrame]]:
-    """({name: 20-day dollar volume, None without data}, bars). Stops if Yahoo refuses; NotNow if too few names have the session."""
+def download(names: List[str], session: date, known_liquid: Set[str], fetch: Fetch, pacer: Pacer, progress=print,
+             earlier: Optional[Dict[str, pd.DataFrame]] = None) -> Tuple[Dict[str, Optional[float]], Dict[str, pd.DataFrame]]:
+    """({name: 20-day dollar volume, None without data}, bars). Stops if Yahoo refuses; NotNow if too few names have the session.
+    `earlier`: an earlier evening's bars, for the days Yahoo no longer has (keep())."""
+    kept: Dict[str, int] = {}
+
+    def filled(t, d):
+        out = keep(d, (earlier or {}).get(t), session)
+        for x in out.index.difference(d.index):
+            kept[x.date().isoformat()] = kept.get(x.date().isoformat(), 0) + 1
+        return out
+
     def get(chunk):
         pacer.wait(len(chunk))
         return fetch(chunk)
@@ -244,7 +271,7 @@ def download(names: List[str], session: date, known_liquid: Set[str], fetch: Fet
     x = get([XIU]).get(XIU)
     if x is None or x.empty:
         raise YahooBlocked("no benchmark bars at the start")
-    bars = {XIU: clean(x, session)}
+    bars = {XIU: filled(XIU, clean(x, session))}
     last = pd.Timestamp(session)
     if bars[XIU].empty or bars[XIU].index[-1] != last:
         raise NotNow(f"{XIU} has no bar for {session} yet")
@@ -256,8 +283,10 @@ def download(names: List[str], session: date, known_liquid: Set[str], fetch: Fet
         for t in chunk:
             d = clean(data[t], session) if t in data else None
             if d is not None and len(d):
-                bars[t] = d
+                bars[t] = filled(t, d)
         progress(f"{min(i + CHUNK, len(names))}/{len(names)}")
+    if kept:
+        progress("bars Yahoo no longer has, kept from an earlier scan: " + ", ".join(f"{n} of {day}" for day, n in sorted(kept.items())))
     cal = sessions(bars)
     dollars = {t: dollar_volume(bars[t], cal, last) if t in bars else None for t in names}
     liquid = [t for t in names if t in known_liquid or (dollars[t] or 0) >= MIN_DOLLAR]
@@ -270,10 +299,10 @@ def download(names: List[str], session: date, known_liquid: Set[str], fetch: Fet
 
 
 def scan_all(names: List[str], session: date, done: List[str], known_liquid: Set[str], fetch: Fetch, pacer: Pacer, progress=print,
-             complete: Optional[Dict[str, str]] = None) -> Tuple[List[Dict], Dict[str, Optional[float]], Dict[str, pd.DataFrame]]:
+             complete: Optional[Dict[str, str]] = None, earlier: Optional[Dict[str, pd.DataFrame]] = None) -> Tuple[List[Dict], Dict[str, Optional[float]], Dict[str, pd.DataFrame]]:
     """(breakouts of the sessions not scanned yet, {name: 20-day dollar volume, None without data}, bars). Stops if Yahoo refuses.
     A name in `complete` (complete_to()) is also searched on the recent sessions after its date: a bar may have come late."""
-    dollars, bars = download(names, session, known_liquid, fetch, pacer, progress)
+    dollars, bars = download(names, session, known_liquid, fetch, pacer, progress, earlier)
     cal = sessions(bars)
     window = recent(cal, session)
     nobody = [d.date().isoformat() for d in window if d not in cal]
@@ -309,6 +338,15 @@ def read_bars(path: Path, session: date) -> Optional[Dict[str, pd.DataFrame]]:
     try:
         got = pd.read_pickle(path)
         return got["bars"] if got["session"] == session.isoformat() else None
+    except Exception:
+        return None
+
+
+def earlier_bars(path: Path, session: date) -> Optional[Dict[str, pd.DataFrame]]:
+    """The saved bars when they are of a session before `session`."""
+    try:
+        got = pd.read_pickle(path)
+        return dict(got["bars"]) if got["session"] < session.isoformat() else None
     except Exception:
         return None
 
@@ -452,7 +490,8 @@ def repair(conn: sqlite3.Connection, session: date, fetch: Fetch, pacer: Pacer, 
         try:
             names = [r[0] for r in conn.execute("SELECT ticker FROM names WHERE tried = ? ORDER BY ticker", (session.isoformat(),))]
             counted = {r[0] for r in conn.execute("SELECT ticker FROM counted WHERE session = ?", (session.isoformat(),))}
-            _, bars = download(names, session, counted | liquid_names(conn), fetch, pacer)      # as many fresh names as the scan needed
+            _, bars = download(names, session, counted | liquid_names(conn), fetch, pacer,
+                               earlier=earlier_bars(bars_path, session))      # as many fresh names as the scan needed
         except Exception as exc:
             print(f"bars not downloaded again: {type(exc).__name__}: {exc}")
             return [f"{', '.join(todo)}: bars not downloaded again: {type(exc).__name__}: {exc}"]
@@ -489,7 +528,7 @@ def auto(dry_run: bool = False, path: Path = DB, fetch: Fetch = yahoo, full: Cal
                 seed = seed if seed is not None else SEED.read_text().split()
                 names, active, complete, liquid = choose(conn, seed, others), active_names(conn, seed), complete_to(conn), liquid_names(conn)
                 found, dollars, bars = scan_all(names, session, done, liquid, fetch, pacer or Pacer(YAHOO_PER_SECOND),
-                                                complete={t: d for t, d in complete.items() if t in active})
+                                                complete={t: d for t, d in complete.items() if t in active}, earlier=earlier_bars(bars_path, session))
             except Exception as exc:
                 print(f"STOPPED: {type(exc).__name__}: {exc}")
                 if not dry_run:

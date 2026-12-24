@@ -114,7 +114,7 @@ def test_missing_and_restated_prices_are_said_and_get_no_live_prices(tab, monkey
     assert [bool(got[t].get("live")) for t in rows] == [False, False, False, True] and got["GAP.TO"]["result_pct"] is None
     monkeypatch.setattr("dashboard_app._deferred", lambda: False)
     html = dashboard_app.create_app().test_client().get("/breakouts").data.decode()
-    assert "price is missing" in html and "Prices were restated" in html
+    assert "Entry unconfirmed" in html and "waiting for missing prices" in html and "Prices were restated" in html
     with c:
         follow.update(c, {"XIU.TO": d, **{t: d for t in rows}}, "2026-11-04")
     assert {r["status"] for r in dash.build_breakouts_state()["rows"]} == {"open"}      # back once the prices are
@@ -308,4 +308,26 @@ def test_the_evening_scan_follows_and_gives_odds(tmp_path):
     c = sqlite3.connect(tmp_path / "b.db")
     assert c.execute("SELECT ticker, date, status FROM follow").fetchall() == [("A.TO", "2026-11-25", "waiting")]
     assert c.execute("SELECT COUNT(*), SUM(late) FROM odds").fetchone() == (len(bodds.mo.OUTCOMES), 0)
+    c.close()
+
+
+def test_a_row_with_missing_prices_says_what_was_confirmed(tab, monkeypatch):
+    names = ["CUT.TO", "HIT.TO", "GONE.TO", "DAY.TO", "NEW.TO", "ENTRY.TO"]
+    c = db(tab, [(t, "2026-11-03", 95.0) for t in names])
+    d = frame([(96, 97, 95, 96), (99, 101, 98, 100), (100, 101, 99, 100), (100, 104, 99, 102), (102, 103, 99, 101)])
+    first = d[:4]
+    with c:                                                              # an evening with all prices, then one without some
+        follow.update(c, {"XIU.TO": first, **{t: first for t in names if t not in ("NEW.TO", "ENTRY.TO")}}, "2026-11-05")
+        follow.update(c, {"XIU.TO": d, "CUT.TO": d.drop(d.index[3]), "HIT.TO": d[:4], "DAY.TO": d.drop(d.index[1]), "ENTRY.TO": d.drop(d.index[2])}, "2026-11-06")
+    monkeypatch.setattr(dash, "market_now", lambda: datetime(2026, 11, 9, 11, 0))
+    s = dash.build_breakouts_state()
+    assert dash.live_tickers(s) == []                                    # no live prices over a missing day
+    got = {r["ticker"]: (r["status"], r["words"], r["note"], r["result_pct"]) for r in s["rows"]}
+    wait = "waiting for missing prices"
+    assert got == {"CUT.TO": ("gap", "Open", f"confirmed through 2026-11-04; {wait}", None),
+                   "HIT.TO": ("gap", "+3% touched", f"confirmed through 2026-11-05; {wait}", None),
+                   "GONE.TO": ("gap", "+3% touched", f"confirmed through 2026-11-05; {wait}", None),      # the whole name was missing
+                   "DAY.TO": ("gap", "+3% touched", f"confirmed through 2026-11-05; {wait}", None),       # its breakout day was
+                   "NEW.TO": ("gap", "Entry unconfirmed", wait, None),
+                   "ENTRY.TO": ("gap", "Entry unconfirmed", f"confirmed through 2026-11-03; {wait}", None)}
     c.close()
