@@ -8,8 +8,8 @@ Statuses: waiting (the next open has not happened), open, stopped (the loss poin
 loss point, or the open when it gapped under it), no_trade (it opened at or under the loss point), done (WINDOW
 sessions after the entry without touching the loss point; the result is that session's close). A bar touching
 both a gain and the loss point counts as the loss point, as in the odds. Two more are not final either: gap (a session's
-price is missing: nothing after it is used until it is there) and restated (the stored prices no longer match the
-downloaded ones, and no split explains it).
+price is missing, the breakout day's own included: nothing after it is used until it is there, and what was confirmed
+before stays) and restated (the stored prices no longer match the downloaded ones, and no split explains it).
 """
 from __future__ import annotations
 
@@ -104,19 +104,21 @@ def update(conn: sqlite3.Connection, bars: Dict[str, pd.DataFrame], session: str
     now = datetime.now().isoformat(timespec="seconds")
     n = 0
     marks = ", ".join("?" * len(UNFINISHED))
-    for t, day, stop, close, length, before in conn.execute(
-            "SELECT b.ticker, b.date, b.lfd_low, b.close, b.bars, f.status FROM breakouts b LEFT JOIN follow f ON f.ticker = b.ticker "
+    for t, day, stop, close, length, before, at, to in conn.execute(
+            "SELECT b.ticker, b.date, b.lfd_low, b.close, b.bars, f.status, f.stop, f.last_date FROM breakouts b LEFT JOIN follow f ON f.ticker = b.ticker "
             f"AND f.date = b.date WHERE b.date >= ? OR f.status IS NULL OR f.status IN ({marks})", (first, *UNFINISHED)).fetchall():
         d = bars.get(t)
         r = None
         if d is None or d.empty or pd.Timestamp(day) not in d.index:
-            problem = "restated" if d is not None and len(d) and d.index[0] > pd.Timestamp(day) else "gap"
+            problem = "gap"
         else:
             x = basis(d, day, close, stop, length)
             problem = "restated" if x is None else None
             if x is not None:
                 r = track(d, day, stop * x, cal)
                 problem = "gap" if r["status"] == "gap" else None
+                if problem and to and to > r["last_date"] and at and abs(r["stop"] / at - 1) <= 1e-9:
+                    r = None                               # confirmed further on before, at the same prices: that stays
         if problem and before not in (None, *UNFINISHED):
             continue                                       # a final status is not undone by missing prices
         if r is None:

@@ -80,6 +80,29 @@ def test_nothing_is_followed_past_a_missing_session(tmp_path):
     assert run(d)["status"] == "stopped"
 
 
+def test_what_was_confirmed_is_not_taken_back(tab, monkeypatch):
+    c = db(tab, [("A.TO", "2026-11-03", 95.0)])
+    d = frame([(96, 97, 95, 96), (99, 101, 98, 100), (100, 103.2, 99, 103), (103, 104, 102, 103), (103, 104, 102, 103.5), (103, 104, 94, 96)])
+    def run(x, n):
+        with c:
+            follow.update(c, {"XIU.TO": d[:n], "A.TO": x}, d.index[n - 1].date().isoformat())
+        return {k: v for k, v in stored(c, day="2026-11-03").items() if k != "updated_at"}
+    was = run(d[:4], 4)
+    assert (was["status"], was["last_date"], was["g3_date"]) == ("open", "2026-11-05", "2026-11-04")
+    for x in (d.iloc[3:5], d[:5].drop(d.index[2]), d[:5].drop(d.index[1])):     # cut off; a hole before what is confirmed; the day itself
+        assert run(x, 5) == {**was, "status": "gap"}
+    monkeypatch.setattr(dash, "market_now", lambda: datetime(2026, 11, 9, 11, 0))
+    monkeypatch.setattr(dash.dmd, "prefetch", lambda *a, **k: None)
+    monkeypatch.setattr(dash.dmd, "intraday_snapshot", lambda t: TodayBar(low=90, close=104, high=120, source="5m"))
+    r = dash.add_live(dash.build_breakouts_state())["rows"][0]
+    assert (r["words"], r["note"], r.get("live")) == ("+3% touched", "confirmed through 2026-11-05; waiting for missing prices", None)
+    half = d[:5].drop(d.index[3]) * [.5, .5, .5, .5, 1]
+    assert (run(half, 5)["last_date"], run(half, 5)["entry"]) == ("2026-11-04", 50)            # other prices since: followed on those
+    assert run(d[:5], 5)["last_date"] == "2026-11-06"                                          # it goes on when the days are there
+    assert run(d, 6)["status"] == "stopped" and run(d.iloc[3:], 6)["status"] == "stopped"      # a final status stays
+    c.close()
+
+
 @pytest.mark.parametrize("ratio", [.5, 1.0, 2.0])
 def test_a_split_is_followed_on_the_new_prices(tab, ratio):
     c = db(tab, [("A.TO", "2026-11-03", 95.0)])
@@ -110,7 +133,7 @@ def test_missing_and_restated_prices_are_said_and_get_no_live_prices(tab, monkey
     monkeypatch.setattr(dash.dmd, "intraday_snapshot", lambda t: TodayBar(low=99, close=104, high=104, source="5m"))
     s = dash.add_live(dash.build_breakouts_state())
     got = {r["ticker"]: r for r in s["rows"]}
-    assert [got[t]["status"] for t in rows] == ["gap", "restated", "restated", "open"]
+    assert [got[t]["status"] for t in rows] == ["gap", "restated", "gap", "open"]
     assert [bool(got[t].get("live")) for t in rows] == [False, False, False, True] and got["GAP.TO"]["result_pct"] is None
     monkeypatch.setattr("dashboard_app._deferred", lambda: False)
     html = dashboard_app.create_app().test_client().get("/breakouts").data.decode()
@@ -324,7 +347,7 @@ def test_a_row_with_missing_prices_says_what_was_confirmed(tab, monkeypatch):
     assert dash.live_tickers(s) == []                                    # no live prices over a missing day
     got = {r["ticker"]: (r["status"], r["words"], r["note"], r["result_pct"]) for r in s["rows"]}
     wait = "waiting for missing prices"
-    assert got == {"CUT.TO": ("gap", "Open", f"confirmed through 2026-11-04; {wait}", None),
+    assert got == {"CUT.TO": ("gap", "+3% touched", f"confirmed through 2026-11-05; {wait}", None),       # confirmed the evening before
                    "HIT.TO": ("gap", "+3% touched", f"confirmed through 2026-11-05; {wait}", None),
                    "GONE.TO": ("gap", "+3% touched", f"confirmed through 2026-11-05; {wait}", None),      # the whole name was missing
                    "DAY.TO": ("gap", "+3% touched", f"confirmed through 2026-11-05; {wait}", None),       # its breakout day was

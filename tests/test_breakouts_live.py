@@ -843,3 +843,151 @@ def test_only_an_earlier_sessions_file_is_used(tmp_path):
     for day, used in ((CAL[-2], True), (TODAY, False), (TODAY + pd.Timedelta(days=1), False)):
         live.save_bars(day.date(), x, p)
         assert (live.earlier_bars(p, S) is not None) == used
+
+
+# ── A history Yahoo cuts off ─────────────────────────────────────────────────
+
+def test_a_cut_off_history_is_put_back(tmp_path, clock, capsys):
+    data, mail = {"XIU.TO": bars(quiet()), **FILL, "A.TO": bars(breakout()), "OLD.TO": bars(breakout(back=4))}, Mail()
+    seed = [*FILL, "A.TO", "OLD.TO"]
+    for back in (4, 3):
+        evening(tmp_path, clock, back, data, mail, seed=seed)
+    for back in (2, 1, 0):                                             # Yahoo has the last days only, three evenings in a row
+        cut = {**data, **{t: data[t].iloc[-5:] for t in ("A.TO", "OLD.TO")}}
+        capsys.readouterr()
+        assert evening(tmp_path, clock, back, cut, mail, seed=seed)[0] == 0
+        out = capsys.readouterr().out
+        assert "history cut off by Yahoo: 2 names, A.TO (kept), OLD.TO (kept)" in out and "kept from an earlier scan" not in out
+    assert [m[0] for m in mail.sent] == ["Breakouts 2026-11-19: OLD.TO", "Breakouts 2026-11-25: A.TO"]
+    assert stored(tmp_path, "SELECT status, sessions, last_date FROM follow WHERE ticker = 'OLD.TO'") == [("open", 4, "2026-11-25")]
+    assert stored(tmp_path, "SELECT ticker, COUNT(*), COUNT(result) FROM odds GROUP BY 1") == [("A.TO", 8, 0), ("OLD.TO", 8, 0)]
+    saved = pd.read_pickle(tmp_path / "bars.pkl")["bars"]
+    for t in ("A.TO", "OLD.TO"):
+        first = pd.Timestamp(S) - pd.DateOffset(years=3)
+        assert saved[t].equals(data[t].loc[first:])
+
+
+def test_only_new_bars_wait_until_they_can_be_compared(tmp_path, clock):
+    data, mail = {"XIU.TO": bars(quiet()), **FILL, "A.TO": bars(breakout(back=1))}, Mail()
+    for back in (3, 2):
+        evening(tmp_path, clock, back, data, mail)
+    evening(tmp_path, clock, 1, {**data, "A.TO": data["A.TO"].loc[LOST:LOST]}, mail)
+    assert mail.sent == [] and stored(tmp_path, "SELECT complete_to, last_hole FROM progress WHERE ticker = 'A.TO'") == [("2026-11-23", "2026-11-24")]
+    assert pd.read_pickle(tmp_path / "bars.pkl")["bars"]["A.TO"].index[-1] == CAL[-3]
+    evening(tmp_path, clock, 0, data, mail)
+    assert [m[0] for m in mail.sent] == ["Breakouts 2026-11-25: A.TO"] and "=== 2026-11-24  (found late" in mail.sent[0][1]
+
+
+def test_new_bars_alone_do_not_count_as_fresh(tmp_path):
+    data = {"XIU.TO": bars(quiet()), **FILL}
+    old = {t: d[:-1] for t, d in data.items()}
+    cut = {t: d if t == "XIU.TO" else d[-1:] for t, d in data.items()}
+    with pytest.raises(live.NotNow, match="0 of 12 liquid"):
+        live.download(list(FILL), S, set(FILL), Yahoo(cut), pacer(), earlier=old)
+
+
+def test_when_a_history_counts_as_cut_off():
+    full = bars(quiet())
+    first = full.index[0]
+    late = lambda n: full[-9:].set_axis([first + pd.Timedelta(days=n), *full.index[-8:]])
+    assert live.cut_off(late(30), full, S) is None and live.cut_off(late(31), full, S).equals(full)
+    assert live.cut_off(full[-1:], None, S) is None and live.cut_off(full[:0], full, S) is None
+    assert live.cut_off(full[-1:], full.drop(columns="Volume"), S) is None
+    young = full[-20:]
+    assert live.cut_off(young, young[:-1], S) is None                      # a new listing
+    empty = full.astype(float)
+    empty.iloc[:-1, :4] = np.nan                                           # rows without prices are no history
+    bad = full.copy()
+    bad.iloc[:-1, 4] = -1
+    assert live.cut_off(empty, full, S) is not None and live.cut_off(bad, full, S) is not None
+    long = bars(quiet(1000), idx=pd.bdate_range(end=TODAY, periods=1000))  # saved bars older than the window asked for
+    window = long.loc[pd.Timestamp(S) - pd.DateOffset(years=3):]
+    assert live.cut_off(window, long, S) is None and live.cut_off(window[-5:], long, S).equals(window)
+
+
+def test_a_cut_off_history_that_does_not_fit():
+    full = bars(quiet())
+    old, d = full[:-1], full[-3:]
+    assert live.put_back(d, old, S).equals(full)
+    one = old.copy()
+    one.loc[LOST, "Low"] *= .99                                            # one of the two common days
+    assert live.put_back(d, one, S) is None and live.put_back(d, old * .5, S) is None
+    seam = old.copy()
+    seam.iloc[:-2, :4] /= 3
+    assert live.put_back(full[-2:], seam, S) is None                       # it would come back without the saved history
+    seam = old.copy()
+    jump = full[-3:].copy()
+    jump.iloc[-1, :4] *= 3
+    assert live.put_back(jump, seam, S) is None                            # a seam after the first fresh bar
+
+
+def test_a_history_our_own_seam_rule_shortened_is_left_alone(tmp_path):
+    data = {"XIU.TO": bars(quiet()), **FILL}
+    seam = data["Q00.TO"].copy()
+    seam.iloc[-4:, :4] *= 10
+    _, got = live.download(list(FILL), S, set(FILL), Yahoo({**data, "Q00.TO": seam}), pacer(), earlier={t: d[:-1] for t, d in data.items()})
+    assert got["Q00.TO"].equals(seam[-4:])
+
+
+@pytest.mark.parametrize("behind,used", [(5, True), (6, False)])
+def test_how_long_saved_bars_stand_alone(behind, used):
+    session = date(2026, 12, 29)                                           # after the closed days Dec 25 and 28
+    days = pd.DatetimeIndex(["2026-12-18", "2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24", "2026-12-29"])
+    full = bars(quiet(6), idx=days)
+    old = full[:6 - behind] if behind < 6 else bars(quiet(1), idx=pd.DatetimeIndex(["2026-12-17"]))
+    assert (live.put_back(full[-1:], old, session) is not None) == used
+
+
+@pytest.mark.parametrize("why", ["no common day", "restated", "long ago", "seam"])
+def test_a_benchmark_that_cannot_be_put_back_stops_the_scan(tmp_path, clock, why):
+    data, mail = {"XIU.TO": bars(quiet()), **FILL, "A.TO": bars(breakout())}, Mail()
+    if why == "seam":                                                      # the saved bars lack the first fresh day, 2.5x over the one before it
+        x = data["XIU.TO"].copy()
+        x.iloc[:-3, :4] /= 2.6
+        clock["at"] = CAL[-2].to_pydatetime().replace(hour=17, minute=45)
+        conn = live.connect(tmp_path / "b.db")
+        live.save(conn, LOST.date(), [], {}, clock["at"])
+        conn.close()
+        live.save_bars(LOST.date(), {**data, "XIU.TO": x[:-1].drop(CAL[-3])}, tmp_path / "bars.pkl")
+    else:
+        evening(tmp_path, clock, 7 if why == "long ago" else 1, data, mail)
+    before = (tmp_path / "bars.pkl").read_bytes()
+    xiu = data["XIU.TO"][-3:].copy()
+    if why == "restated":
+        xiu.iloc[:, :4] *= 1.1
+    if why == "no common day":
+        xiu = xiu[-1:]
+    assert evening(tmp_path, clock, 0, {**data, "XIU.TO": xiu}, mail)[0] == 2
+    assert (tmp_path / "bars.pkl").read_bytes() == before and len(stored(tmp_path, "SELECT * FROM runs")) == 1
+    assert "scan NOT done" in mail.sent[-1][0]
+    assert evening(tmp_path, clock, 0, data, mail)[0] == 0 and "A.TO" in mail.sent[-1][0]
+
+
+def test_a_benchmark_that_fits_is_put_back_also_by_the_repair_and_not_by_a_dry_run(tmp_path, clock, monkeypatch):
+    data, mail = {"XIU.TO": bars(quiet()), **FILL, "A.TO": bars(breakout())}, Mail()
+    evening(tmp_path, clock, 1, data, mail)
+    before = (tmp_path / "bars.pkl").read_bytes()
+    clock["at"] = datetime(2026, 11, 25, 17, 45)
+    y = Yahoo({t: d[-5:] if t in ("XIU.TO", "A.TO") else d for t, d in data.items()})
+    assert go(tmp_path, y, mail, dry=True) == 0 and (tmp_path / "bars.pkl").read_bytes() == before
+    real = live.save_bars
+    monkeypatch.setattr(live, "save_bars", boom)
+    assert go(tmp_path, y, mail) == 2 and (tmp_path / "bars.pkl").read_bytes() == before
+    monkeypatch.setattr(live, "save_bars", real)
+    assert go(tmp_path, y, mail) == 0
+    saved = live.read_bars(tmp_path / "bars.pkl", S)
+    assert len(saved["XIU.TO"]) > 690 and len(saved["A.TO"]) > 690
+
+
+def test_weeks_of_cut_off_answers_keep_nothing_older_than_the_window():
+    idx = pd.bdate_range(end=TODAY, periods=900)
+    full = bars(quiet(900), idx=idx)
+    old = full[:-40]
+    for n in range(40, -1, -1):
+        day = idx[-1 - n]
+        d = full.loc[:day]
+        cut = live.cut_off(d[-60:], old, day.date())
+        old = live.put_back(d[-60:], cut, day.date())
+        assert old.equals(d.loc[day - pd.DateOffset(years=3):])
+    window = full.loc[TODAY - pd.DateOffset(years=3):]
+    assert live.cut_off(window, old, S) is None and live.cut_off(window, full[:-200], S) is None      # full again; a long pause

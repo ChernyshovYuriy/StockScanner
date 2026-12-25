@@ -49,6 +49,7 @@ HOLIDAYS_FROM = date(2026, 1, 1)  # time_utils.TSX_HOLIDAYS begins here
 AGAIN = 60                       # an earlier breakout of the name within this many sessions is mentioned
 FOLLOW_DAYS = 45                 # a breakout this recent keeps its name in the scan until its outcomes are known
 GONE_DAYS = 14                   # a name without data this long is dropped from the liquid ones
+CUT_DAYS = 30                    # an answer that begins this much later than the saved bars has lost its history
 MIN_FRESH = 0.90                 # share of liquid names whose bars must reach the session
 STEPS = ("bars", "odds", "follow")  # what follows a scan, each retried until done (after_scan)
 NEED = DEFAULT.max_bars + AGAIN + CATCH_UP + 2 * DEFAULT.pivot + 2          # bars the detector can look at
@@ -193,6 +194,31 @@ def keep(d: pd.DataFrame, old: Optional[pd.DataFrame], session: date) -> pd.Data
     return out if d.index.isin(out.index).all() else d
 
 
+def cut_off(raw: pd.DataFrame, old: Optional[pd.DataFrame], session: date) -> Optional[pd.DataFrame]:
+    """The part of `old` (an earlier evening's bars) inside the PERIOD asked for, when Yahoo's own answer begins much later
+    than it: the history is cut off. None otherwise."""
+    if old is None or not set(raw.columns) <= set(old.columns):
+        return None
+    old = old.loc[pd.Timestamp(session) - pd.DateOffset(years=int(PERIOD[:-1])):, raw.columns]
+    raw = raw[(raw["Close"] > 0) & (raw["Volume"] >= 0)].dropna()
+    return old if len(old) and len(raw) and raw.index.min() > old.index[0] + timedelta(days=CUT_DAYS) else None
+
+
+def put_back(d: pd.DataFrame, old: pd.DataFrame, session: date) -> Optional[pd.DataFrame]:
+    """The cut-off d with old's bars in front, None when they do not fit. With no day in both they cannot be compared: old
+    alone then, without d's bars, while it is at most CATCH_UP sessions behind."""
+    both, price = d.index.intersection(old.index), ["Open", "High", "Low", "Close"]
+    if not len(both):
+        day = session
+        for _ in range(CATCH_UP):
+            day = previous_trading_day(day)
+        return old if old.index[-1] >= pd.Timestamp(day) else None
+    if not ((d.loc[both, price] / old.loc[both, price] - 1).abs() <= follow.SAME_CLOSE).all(axis=None):
+        return None
+    out = pd.concat([old.loc[old.index < d.index[0]], d])
+    return out if len(after_seam(out)) == len(out) else None
+
+
 def dollar_volume(d: pd.DataFrame, cal: pd.DatetimeIndex, day: pd.Timestamp) -> float:
     """20-session mean on XIU's sessions; a session without a bar counts as zero."""
     last = cal[cal <= day][-20:]
@@ -255,10 +281,19 @@ def recent(cal: pd.DatetimeIndex, session: date) -> pd.DatetimeIndex:
 def download(names: List[str], session: date, known_liquid: Set[str], fetch: Fetch, pacer: Pacer, progress=print,
              earlier: Optional[Dict[str, pd.DataFrame]] = None) -> Tuple[Dict[str, Optional[float]], Dict[str, pd.DataFrame]]:
     """({name: 20-day dollar volume, None without data}, bars). Stops if Yahoo refuses; NotNow if too few names have the session.
-    `earlier`: an earlier evening's bars, for the days Yahoo no longer has (keep())."""
+    `earlier`: an earlier evening's bars, for the days Yahoo no longer has (keep()) and a history it cut off (put_back())."""
     kept: Dict[str, int] = {}
+    cut: Dict[str, bool] = {}
 
-    def filled(t, d):
+    def filled(t, raw):
+        d = clean(raw, session)
+        old = cut_off(raw, (earlier or {}).get(t), session) if len(d) else None
+        if old is not None:
+            whole = put_back(d, old, session)
+            cut[t] = whole is not None
+            if whole is None and t == XIU:                   # every name's sessions and volumes rest on it
+                raise NotNow(f"Yahoo cut off the history of {XIU} and the saved one does not fit")
+            d = d if whole is None else whole
         out = keep(d, (earlier or {}).get(t), session)
         for x in out.index.difference(d.index):
             kept[x.date().isoformat()] = kept.get(x.date().isoformat(), 0) + 1
@@ -271,7 +306,7 @@ def download(names: List[str], session: date, known_liquid: Set[str], fetch: Fet
     x = get([XIU]).get(XIU)
     if x is None or x.empty:
         raise YahooBlocked("no benchmark bars at the start")
-    bars = {XIU: filled(XIU, clean(x, session))}
+    bars = {XIU: filled(XIU, x)}
     last = pd.Timestamp(session)
     if bars[XIU].empty or bars[XIU].index[-1] != last:
         raise NotNow(f"{XIU} has no bar for {session} yet")
@@ -281,12 +316,14 @@ def download(names: List[str], session: date, known_liquid: Set[str], fetch: Fet
         if not data and not get([XIU]):
             raise YahooBlocked(f"no bars at name {i} of {len(names)}")
         for t in chunk:
-            d = clean(data[t], session) if t in data else None
+            d = filled(t, data[t]) if t in data else None
             if d is not None and len(d):
-                bars[t] = filled(t, d)
+                bars[t] = d
         progress(f"{min(i + CHUNK, len(names))}/{len(names)}")
     if kept:
         progress("bars Yahoo no longer has, kept from an earlier scan: " + ", ".join(f"{n} of {day}" for day, n in sorted(kept.items())))
+    if cut:
+        progress(f"history cut off by Yahoo: {len(cut)} names, " + ", ".join(f"{t} ({'kept' if ok else 'not kept'})" for t, ok in list(cut.items())[:10]))
     cal = sessions(bars)
     dollars = {t: dollar_volume(bars[t], cal, last) if t in bars else None for t in names}
     liquid = [t for t in names if t in known_liquid or (dollars[t] or 0) >= MIN_DOLLAR]
